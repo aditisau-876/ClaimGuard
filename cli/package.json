@@ -1,0 +1,23 @@
+{
+  "name": "@claimguard/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "claimguard": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "clean": "rimraf dist"
+  },
+  "dependencies": {
+    "@claimguard/builder": "workspace:*",
+    "@claimguard/core": "workspace:*",
+    "@claimguard/horizon": "workspace:*",
+    "@claimguard/report": "workspace:*",
+    "commander": "^13.1.0"
+  }
+}

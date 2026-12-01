@@ -1,0 +1,6 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+  - "cli"
+  - "scanner"
+  - "watcher"
