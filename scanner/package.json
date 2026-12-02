@@ -1,3 +1,4 @@
+
 {
   "name": "@claimguard/scanner",
   "version": "0.1.0",
@@ -17,5 +18,9 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src",
     "clean": "rimraf dist"
+  },
+  "dependencies": {
+    "@claimguard/core": "workspace:*",
+    "@claimguard/shared": "workspace:*"
   }
 }

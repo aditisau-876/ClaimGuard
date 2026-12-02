@@ -23,7 +23,8 @@ function createBalance(
     paging_token: pagingToken,
     claimants: [
       {
-        destination: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+        destination:
+          "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
         predicate: { unconditional: true },
       },
     ],
@@ -115,7 +116,8 @@ describe("Claimable balance scanner", () => {
     const source: HorizonBalanceSource = {
       getClaimableBalances: vi.fn().mockResolvedValue({
         records,
-        nextUrl: "https://horizon.stellar.org/claimable_balances?cursor=token-2",
+        nextUrl:
+          "https://horizon.stellar.org/claimable_balances?cursor=token-2",
       }),
     };
 
@@ -167,5 +169,46 @@ describe("Claimable balance scanner", () => {
     ).rejects.toThrow(
       "pageLimit must be an integer between 1 and 200.",
     );
+  });
+
+  it("uses the Core evaluator when no custom evaluator is supplied", async () => {
+    const balance = createBalance("balance-core", "token-core");
+
+    balance.claimants = [
+      {
+        destination:
+          "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+        predicate: {
+          rel_before: "3600",
+        },
+      },
+    ];
+
+    const source: HorizonBalanceSource = {
+      getClaimableBalances: vi.fn().mockResolvedValue({
+        records: [balance],
+      }),
+    };
+
+    const checkpointStore = createMemoryStore();
+
+    const result = await runClaimableBalanceScan(
+      {
+        horizonUrl: "https://horizon.stellar.org",
+        checkpointPath: "./test-checkpoint.json",
+        pageLimit: 2,
+        requestDelayMs: 0,
+      },
+      undefined,
+      {
+        source,
+        checkpointStore,
+      },
+    );
+
+    expect(result.scannedThisRun).toBe(1);
+    expect(result.checkpoint.statistics.scanned).toBe(1);
+    expect(result.checkpoint.statistics.medium).toBe(1);
+    expect(result.checkpoint.statistics.balancesWithFindings).toBe(1);
   });
 });

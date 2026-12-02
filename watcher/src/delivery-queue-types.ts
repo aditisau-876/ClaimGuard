@@ -1,0 +1,29 @@
+
+import type { WatchAlert } from "./types.js";
+
+export type DeliveryQueueStatus = "pending" | "delivered" | "dead";
+
+export interface DeliveryQueueItem {
+  id: string;
+  alert: WatchAlert;
+  status: DeliveryQueueStatus;
+  attempts: number;
+  createdAt: string;
+  updatedAt: string;
+  nextAttemptAt: string;
+  lastError: string | null;
+}
+
+export interface DeliveryQueueSnapshot {
+  version: 1;
+  items: DeliveryQueueItem[];
+}
+
+export interface EnqueueDeliveryInput {
+  alert: WatchAlert;
+  nextAttemptAt?: Date;
+}
+
+export interface DeliveryQueueOptions {
+  filePath: string;
+}

@@ -1,3 +1,4 @@
+
 import {
   createEmptyStatistics,
   createInitialCheckpoint,
@@ -5,6 +6,7 @@ import {
 } from "./checkpoint-store.js";
 
 import { HorizonSource } from "./horizon-source.js";
+import { evaluateHorizonBalance } from "./core-risk-evaluator.js";
 
 import type {
   CheckpointStore,
@@ -90,7 +92,7 @@ function validateOptions(options: ScanOptions) {
 
 export async function runClaimableBalanceScan(
   options: ScanOptions,
-  evaluate: RiskEvaluator,
+  evaluate: RiskEvaluator = evaluateHorizonBalance,
   dependencies: ScannerDependencies = {},
 ): Promise<ScanResult> {
   if (!options.checkpointPath.trim()) {

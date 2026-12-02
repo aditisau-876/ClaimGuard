@@ -1,3 +1,4 @@
+
 export type RiskSeverity = "critical" | "high" | "medium" | "low" | "info";
 
 export interface HorizonClaimant {
@@ -27,11 +28,23 @@ export interface HorizonBalanceSource {
   ): Promise<HorizonPage>;
 }
 
+export interface RiskEvidence {
+  label: string;
+  value: string;
+}
+
 export interface RiskFinding {
   ruleId: string;
   severity: RiskSeverity;
   title: string;
   description: string;
+  explanation?: string;
+  whyItMatters?: string;
+  recommendation?: string;
+  evidence?: RiskEvidence[];
+  source?: "static" | "live";
+  operationIndex?: number;
+  claimant?: string;
 }
 
 export interface ScannedBalance {

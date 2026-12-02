@@ -177,21 +177,15 @@ importers:
       '@claimguard/core':
         specifier: workspace:*
         version: link:../packages/core
-      '@claimguard/horizon':
+      '@claimguard/shared':
         specifier: workspace:*
-        version: link:../packages/horizon
-      '@claimguard/report':
-        specifier: workspace:*
-        version: link:../packages/report
+        version: link:../packages/shared
 
   watcher:
     dependencies:
-      '@claimguard/builder':
+      '@claimguard/core':
         specifier: workspace:*
-        version: link:../packages/builder
-      '@claimguard/horizon':
-        specifier: workspace:*
-        version: link:../packages/horizon
+        version: link:../packages/core
       '@claimguard/shared':
         specifier: workspace:*
         version: link:../packages/shared
