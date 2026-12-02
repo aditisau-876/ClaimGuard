@@ -1,3 +1,4 @@
+
 import type {
   ClaimableBalanceOperation,
   ClaimantInfo,
@@ -23,15 +24,25 @@ function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === "object" && value !== null;
 }
 
-function readString(
-  value: unknown,
-  fieldName: string,
-): string {
+function readString(value: unknown, fieldName: string): string {
   if (typeof value !== "string" || value.trim() === "") {
     throw new Error(`Missing or invalid ${fieldName}.`);
   }
 
   return value;
+}
+
+function callMethod(
+  value: UnknownRecord,
+  methodName: string,
+): unknown {
+  const method = value[methodName];
+
+  if (typeof method !== "function") {
+    return undefined;
+  }
+
+  return (method as () => unknown).call(value);
 }
 
 function readAsset(asset: unknown): {
@@ -42,16 +53,25 @@ function readAsset(asset: unknown): {
     throw new Error("Invalid asset data.");
   }
 
-  const assetType = asset.assetType;
+  // Stellar SDK Asset instances expose these methods.
+  const nativeResult = callMethod(asset, "isNative");
 
-  if (assetType === "native") {
-    return {
-      assetCode: "XLM",
-    };
+  if (nativeResult === true || asset.assetType === "native") {
+    return { assetCode: "XLM" };
   }
 
-  const assetCode = readString(asset.code, "asset code");
-  const assetIssuer = readString(asset.issuer, "asset issuer");
+  const sdkCode = callMethod(asset, "getCode");
+  const sdkIssuer = callMethod(asset, "getIssuer");
+
+  const assetCode = readString(
+    typeof sdkCode === "string" ? sdkCode : asset.code,
+    "asset code",
+  );
+
+  const assetIssuer = readString(
+    typeof sdkIssuer === "string" ? sdkIssuer : asset.issuer,
+    "asset issuer",
+  );
 
   return {
     assetCode,
@@ -74,7 +94,7 @@ function readClaimants(value: unknown): ClaimantInfo[] {
       `claimant ${index} destination`,
     );
 
-    if (!claimant.predicate) {
+    if (claimant.predicate === undefined || claimant.predicate === null) {
       throw new Error(`Claimant ${index} has no predicate.`);
     }
 
@@ -99,17 +119,20 @@ function parseOperation(
   }
 
   const asset = readAsset(operation.asset);
-  const amount = readString(operation.amount, "claimable balance amount");
+  const amount = readString(
+    operation.amount,
+    "claimable balance amount",
+  );
   const claimants = readClaimants(operation.claimants);
 
   const sourceAccount =
-    typeof operation.source === "string"
+    typeof operation.source === "string" && operation.source.length > 0
       ? operation.source
       : transactionSource;
 
   return {
     operationIndex,
-    sourceAccount,
+    ...(sourceAccount ? { sourceAccount } : {}),
     assetCode: asset.assetCode,
     ...(asset.assetIssuer !== undefined
       ? { assetIssuer: asset.assetIssuer }
@@ -137,7 +160,7 @@ export function parseClaimableBalanceOperations(
       return;
     }
 
-    claimableBalanceOperations++;
+    claimableBalanceOperations += 1;
 
     try {
       parsed.push(

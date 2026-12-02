@@ -115,12 +115,12 @@ importers:
       '@claimguard/core':
         specifier: workspace:*
         version: link:../packages/core
-      '@claimguard/horizon':
-        specifier: workspace:*
-        version: link:../packages/horizon
       '@claimguard/report':
         specifier: workspace:*
         version: link:../packages/report
+      '@claimguard/shared':
+        specifier: workspace:*
+        version: link:../packages/shared
       commander:
         specifier: ^13.1.0
         version: 13.1.0

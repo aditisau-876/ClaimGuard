@@ -1,3 +1,4 @@
+
 import type { Predicate } from "@claimguard/shared";
 
 const MAX_PREDICATE_DEPTH = 32;
@@ -8,47 +9,101 @@ function isRecord(value: unknown): value is XdrLike {
   return typeof value === "object" && value !== null;
 }
 
-function callMethod(
+/**
+ * Supports both:
+ * - Stellar SDK 17.x class-based XDR properties
+ * - Older method-based XDR accessors
+ */
+function readXdrValue(
   value: unknown,
-  methodName: string,
+  propertyName: string,
+  legacyMethodName?: string,
 ): unknown {
   if (!isRecord(value)) {
     return undefined;
   }
 
-  const method = value[methodName];
+  // SDK 17.x: XDR union arms are exposed as properties.
+  if (propertyName in value) {
+    const propertyValue = value[propertyName];
 
-  if (typeof method !== "function") {
-    return undefined;
+    if (typeof propertyValue === "function") {
+      return (propertyValue as () => unknown).call(value);
+    }
+
+    if (propertyValue !== undefined) {
+      return propertyValue;
+    }
   }
 
-  return (method as () => unknown).call(value);
+  // Older SDK: XDR union arms were exposed as methods.
+  if (legacyMethodName) {
+    const legacyValue = value[legacyMethodName];
+
+    if (typeof legacyValue === "function") {
+      return (legacyValue as () => unknown).call(value);
+    }
+  }
+
+  return undefined;
 }
 
 function getPredicateName(predicate: unknown): string {
-  const switchValue = callMethod(predicate, "switch");
+  if (!isRecord(predicate)) {
+    return "";
+  }
 
-  if (isRecord(switchValue) && typeof switchValue.name === "string") {
+  // Stellar SDK 17.x: discriminated union property.
+  if (typeof predicate.type === "string") {
+    return predicate.type;
+  }
+
+  // Compatibility with older SDK versions.
+  const switchValue = readXdrValue(
+    predicate,
+    "switch",
+  );
+
+  if (
+    isRecord(switchValue) &&
+    typeof switchValue.name === "string"
+  ) {
     return switchValue.name;
+  }
+
+  if (typeof switchValue === "string") {
+    return switchValue;
   }
 
   return "";
 }
 
-function toBigInt(value: unknown, fieldName: string): bigint {
+function toBigInt(
+  value: unknown,
+  fieldName: string,
+): bigint {
   if (typeof value === "bigint") {
     return value;
   }
 
-  if (typeof value === "number" && Number.isSafeInteger(value)) {
+  if (
+    typeof value === "number" &&
+    Number.isSafeInteger(value)
+  ) {
     return BigInt(value);
   }
 
-  if (typeof value === "string" && /^-?\d+$/.test(value)) {
+  if (
+    typeof value === "string" &&
+    /^-?\d+$/.test(value)
+  ) {
     return BigInt(value);
   }
 
-  if (value && typeof value === "object") {
+  if (
+    value !== null &&
+    typeof value === "object"
+  ) {
     const stringValue = value.toString();
 
     if (/^-?\d+$/.test(stringValue)) {
@@ -56,7 +111,9 @@ function toBigInt(value: unknown, fieldName: string): bigint {
     }
   }
 
-  throw new Error(`Unable to parse predicate ${fieldName} value.`);
+  throw new Error(
+    `Unable to parse predicate ${fieldName} value.`,
+  );
 }
 
 function normalizePredicateName(name: string): string {
@@ -75,8 +132,10 @@ export function parseClaimPredicate(
     );
   }
 
+  const originalName = getPredicateName(xdrPredicate);
+
   const predicateName = normalizePredicateName(
-    getPredicateName(xdrPredicate),
+    originalName,
   );
 
   switch (predicateName) {
@@ -88,73 +147,115 @@ export function parseClaimPredicate(
 
     case "claimpredicatebeforeabsolutetime":
     case "beforeabsolutetime": {
-      const value = callMethod(xdrPredicate, "absBefore");
+      const value = readXdrValue(
+        xdrPredicate,
+        "absBefore",
+      );
 
       return {
         kind: "beforeAbsolute",
-        timestamp: toBigInt(value, "absolute time"),
+        timestamp: toBigInt(
+          value,
+          "absolute time",
+        ),
       };
     }
 
     case "claimpredicatebeforerelativetime":
     case "beforerelativetime": {
-      const value = callMethod(xdrPredicate, "relBefore");
+      const value = readXdrValue(
+        xdrPredicate,
+        "relBefore",
+      );
 
       return {
         kind: "beforeRelative",
-        seconds: toBigInt(value, "relative time"),
+        seconds: toBigInt(
+          value,
+          "relative time",
+        ),
       };
     }
 
     case "claimpredicatenot":
     case "not": {
-      const child = callMethod(xdrPredicate, "notPredicate");
+      const child = readXdrValue(
+        xdrPredicate,
+        "notPredicate",
+      );
 
-      if (!child) {
-        throw new Error("NOT predicate has no child predicate.");
+      if (child === undefined || child === null) {
+        throw new Error(
+          "NOT predicate has no child predicate.",
+        );
       }
 
       return {
         kind: "not",
-        predicate: parseClaimPredicate(child, depth + 1),
+        predicate: parseClaimPredicate(
+          child,
+          depth + 1,
+        ),
       };
     }
 
     case "claimpredicateand":
     case "and": {
-      const children = callMethod(xdrPredicate, "andPredicates");
+      const children = readXdrValue(
+        xdrPredicate,
+        "andPredicates",
+      );
 
-      if (!Array.isArray(children) || children.length !== 2) {
-        throw new Error("AND predicate must contain exactly two children.");
+      if (
+        !Array.isArray(children) ||
+        children.length !== 2
+      ) {
+        throw new Error(
+          "AND predicate must contain exactly two children.",
+        );
       }
 
       return {
         kind: "and",
         predicates: children.map((child) =>
-          parseClaimPredicate(child, depth + 1),
+          parseClaimPredicate(
+            child,
+            depth + 1,
+          ),
         ),
       };
     }
 
     case "claimpredicateor":
     case "or": {
-      const children = callMethod(xdrPredicate, "orPredicates");
+      const children = readXdrValue(
+        xdrPredicate,
+        "orPredicates",
+      );
 
-      if (!Array.isArray(children) || children.length !== 2) {
-        throw new Error("OR predicate must contain exactly two children.");
+      if (
+        !Array.isArray(children) ||
+        children.length !== 2
+      ) {
+        throw new Error(
+          "OR predicate must contain exactly two children.",
+        );
       }
 
       return {
         kind: "or",
         predicates: children.map((child) =>
-          parseClaimPredicate(child, depth + 1),
+          parseClaimPredicate(
+            child,
+            depth + 1,
+          ),
         ),
       };
     }
 
     default:
       throw new Error(
-        `Unsupported Stellar claim predicate: ${getPredicateName(xdrPredicate) || "unknown"}.`,
+        `Unsupported Stellar claim predicate: ${originalName || "unknown"}.`,
       );
   }
 }

@@ -1,4 +1,8 @@
-export type StellarNetwork = "mainnet" | "testnet" | "unknown";
+
+export type StellarNetwork =
+  | "mainnet"
+  | "testnet"
+  | "unknown";
 
 export interface XdrDecodeInput {
   xdr: string;
@@ -13,7 +17,16 @@ export interface XdrValidationResult {
 
 const MAX_XDR_LENGTH = 100_000;
 
-export function validateXdrInput(input: string): XdrValidationResult {
+export function validateXdrInput(
+  input: string,
+): XdrValidationResult {
+  if (typeof input !== "string") {
+    return {
+      valid: false,
+      error: "Transaction XDR input must be a string.",
+    };
+  }
+
   const normalized = input.replace(/\s/g, "");
 
   if (!normalized) {
@@ -30,10 +43,10 @@ export function validateXdrInput(input: string): XdrValidationResult {
     };
   }
 
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)) {
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(normalized)) {
     return {
       valid: false,
-      error: "XDR input contains invalid Base64 characters.",
+      error: "XDR input contains invalid Base64 characters or padding.",
     };
   }
 
@@ -41,6 +54,19 @@ export function validateXdrInput(input: string): XdrValidationResult {
     return {
       valid: false,
       error: "XDR Base64 length is invalid.",
+    };
+  }
+
+  // Reject impossible Base64 padding combinations.
+  const paddingIndex = normalized.indexOf("=");
+
+  if (
+    paddingIndex !== -1 &&
+    paddingIndex < normalized.length - 2
+  ) {
+    return {
+      valid: false,
+      error: "XDR Base64 padding is invalid.",
     };
   }
 

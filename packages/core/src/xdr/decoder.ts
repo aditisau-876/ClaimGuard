@@ -1,3 +1,4 @@
+
 import {
   Networks,
   TransactionBuilder,
@@ -45,6 +46,12 @@ export type XdrDecodeResult =
   | XdrDecodeSuccess
   | XdrDecodeFailure;
 
+type UnknownRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is UnknownRecord {
+  return typeof value === "object" && value !== null;
+}
+
 function getNetworkPassphrase(
   network: Exclude<StellarNetwork, "unknown">,
 ): string {
@@ -55,44 +62,87 @@ function getNetworkPassphrase(
 
 function getTransactionOperations(
   transaction: unknown,
-): unknown[] {
-  if (
-    typeof transaction !== "object" ||
-    transaction === null ||
-    !("operations" in transaction)
-  ) {
-    return [];
+): unknown[] | null {
+  if (!isRecord(transaction)) {
+    return null;
   }
 
-  const operations = (transaction as { operations?: unknown }).operations;
+  const operations = transaction.operations;
 
-  return Array.isArray(operations) ? operations : [];
+  return Array.isArray(operations) ? operations : null;
 }
 
 function getOperationType(operation: unknown): string {
-  if (typeof operation !== "object" || operation === null) {
+  if (!isRecord(operation)) {
     return "unknown";
   }
 
-  if ("type" in operation && typeof operation.type === "string") {
-    return operation.type;
-  }
-
-  return "unknown";
+  return typeof operation.type === "string"
+    ? operation.type
+    : "unknown";
 }
 
 function getSourceAccount(transaction: unknown): string {
-  if (
-    typeof transaction !== "object" ||
-    transaction === null ||
-    !("source" in transaction)
-  ) {
+  if (!isRecord(transaction)) {
     return "";
   }
 
-  const source = (transaction as { source?: unknown }).source;
+  const source = transaction.source;
 
-  return typeof source === "string" ? source : "";
+  if (typeof source === "string") {
+    return source;
+  }
+
+  // Some SDK representations expose the account through an object.
+  if (isRecord(source)) {
+    const accountId = source.accountId;
+
+    if (typeof accountId === "string") {
+      return accountId;
+    }
+  }
+
+  return "";
+}
+
+interface UnwrappedTransaction {
+  transaction: unknown;
+  envelopeType: "transaction" | "feeBump";
+}
+
+function unwrapTransaction(
+  decoded: unknown,
+): UnwrappedTransaction | null {
+  if (!isRecord(decoded)) {
+    return null;
+  }
+
+  const innerTransaction = decoded.innerTransaction;
+
+  // FeeBumpTransaction contains the original transaction.
+  if (isRecord(innerTransaction)) {
+    const innerOperations =
+      getTransactionOperations(innerTransaction);
+
+    if (innerOperations !== null) {
+      return {
+        transaction: innerTransaction,
+        envelopeType: "feeBump",
+      };
+    }
+
+    return null;
+  }
+
+  // Ordinary transaction envelope.
+  if (getTransactionOperations(decoded) !== null) {
+    return {
+      transaction: decoded,
+      envelopeType: "transaction",
+    };
+  }
+
+  return null;
 }
 
 export function decodeTransactionXdr(
@@ -110,20 +160,35 @@ export function decodeTransactionXdr(
   }
 
   try {
-    const decoded = TransactionBuilder.fromXDR(
+    // SDK 17.x uses the fromXdr spelling.
+    const decoded = TransactionBuilder.fromXdr(
       validation.normalizedXdr,
       getNetworkPassphrase(network),
     );
 
-    const isFeeBump =
-      "innerTransaction" in decoded &&
-      typeof decoded.innerTransaction === "object";
+    const unwrapped = unwrapTransaction(decoded);
 
-    const transaction = isFeeBump
-      ? decoded.innerTransaction
-      : decoded;
+    if (!unwrapped) {
+      return {
+        success: false,
+        code: "UNSUPPORTED_ENVELOPE",
+        error:
+          "The supplied XDR does not contain a supported Stellar transaction envelope.",
+      };
+    }
 
-    const operations = getTransactionOperations(transaction);
+    const operations = getTransactionOperations(
+      unwrapped.transaction,
+    );
+
+    if (operations === null) {
+      return {
+        success: false,
+        code: "UNSUPPORTED_ENVELOPE",
+        error:
+          "Unable to read operations from the decoded transaction.",
+      };
+    }
 
     const decodedOperations: DecodedOperation[] =
       operations.map((operation, index) => ({
@@ -136,11 +201,13 @@ export function decodeTransactionXdr(
       success: true,
       transaction: {
         network,
-        envelopeType: isFeeBump ? "feeBump" : "transaction",
-        sourceAccount: getSourceAccount(transaction),
+        envelopeType: unwrapped.envelopeType,
+        sourceAccount: getSourceAccount(
+          unwrapped.transaction,
+        ),
         operations: decodedOperations,
         operationCount: decodedOperations.length,
-        rawTransaction: transaction,
+        rawTransaction: unwrapped.transaction,
       },
     };
   } catch (error: unknown) {
