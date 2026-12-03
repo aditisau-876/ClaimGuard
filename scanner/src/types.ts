@@ -1,5 +1,10 @@
 
-export type RiskSeverity = "critical" | "high" | "medium" | "low" | "info";
+export type RiskSeverity =
+  | "critical"
+  | "high"
+  | "medium"
+  | "low"
+  | "info";
 
 export interface HorizonClaimant {
   destination: string;
@@ -86,9 +91,11 @@ export interface ScanOptions {
   checkpointPath: string;
   checkpointEveryPages?: number;
   resume?: boolean;
+  scanId?: string;
 }
 
 export interface ScanResult {
+  scanId: string;
   completed: boolean;
   stoppedBecauseOfLimit: boolean;
   scannedThisRun: number;

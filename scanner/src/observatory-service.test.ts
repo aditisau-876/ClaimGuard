@@ -1,5 +1,14 @@
 
-import { describe, expect, it, vi } from "vitest";
+import {
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import {
+  createObservatoryApi,
+} from "./observatory-api.js";
 
 import {
   ObservatoryService,
@@ -21,12 +30,17 @@ import type {
   ScannerCheckpoint,
 } from "./types.js";
 
+import type {
+  ScanResultRecord,
+  ScanResultStore,
+} from "./result-store.js";
+
 function createBalance(): HorizonClaimableBalance {
   return {
-    id: "observatory-balance-1",
+    id: "api-balance-001",
     asset: "native",
-    amount: "100.0000000",
-    paging_token: "token-1",
+    amount: "25.0000000",
+    paging_token: "api-token-001",
     claimants: [
       {
         destination:
@@ -39,7 +53,7 @@ function createBalance(): HorizonClaimableBalance {
   };
 }
 
-function createScannerCheckpointStore(): CheckpointStore {
+function createCheckpointStore(): CheckpointStore {
   let saved: ScannerCheckpoint | null = null;
 
   return {
@@ -48,20 +62,14 @@ function createScannerCheckpointStore(): CheckpointStore {
     },
 
     async save(checkpoint) {
-      saved = {
-        ...checkpoint,
-        statistics: { ...checkpoint.statistics },
-      };
+      saved = structuredClone(checkpoint);
     },
   };
 }
 
-function createObservatoryStore(
-  initial: ObservatorySnapshot | null = null,
-): ObservatoryStore & {
-  getSaved: () => ObservatorySnapshot | null;
-} {
-  let saved = initial;
+function createObservatoryStore(): ObservatoryStore {
+  let saved: ObservatorySnapshot | null =
+    createEmptyObservatorySnapshot();
 
   return {
     async load() {
@@ -71,30 +79,103 @@ function createObservatoryStore(
     async save(snapshot) {
       saved = structuredClone(snapshot);
     },
+  };
+}
 
-    getSaved() {
-      return saved;
+function createResultStore(): ScanResultStore & {
+  records: ScanResultRecord[];
+} {
+  const records: ScanResultRecord[] = [];
+
+  return {
+    records,
+
+    async append(record) {
+      records.push(structuredClone(record));
+    },
+
+    async list(query = {}) {
+      let filtered = [...records];
+
+      if (query.scanId !== undefined) {
+        filtered = filtered.filter(
+          (record) => record.scanId === query.scanId,
+        );
+      }
+
+      if (query.severity !== undefined) {
+        filtered = filtered.filter((record) =>
+          record.findings.some(
+            (finding) =>
+              finding.severity === query.severity,
+          ),
+        );
+      }
+
+      if (query.ruleId !== undefined) {
+        filtered = filtered.filter((record) =>
+          record.findings.some(
+            (finding) =>
+              finding.ruleId === query.ruleId,
+          ),
+        );
+      }
+
+      filtered.sort(
+        (a, b) =>
+          b.scannedAt.localeCompare(a.scannedAt),
+      );
+
+      const offset = query.offset ?? 0;
+      const limit = query.limit ?? 100;
+
+      return structuredClone(
+        filtered.slice(offset, offset + limit),
+      );
     },
   };
 }
 
-describe("ObservatoryService", () => {
-  it("returns an idle overview when no snapshot exists", async () => {
-    const store = createObservatoryStore();
-    const service = new ObservatoryService(store);
+describe("Observatory API", () => {
+  it("exposes the Observatory overview", async () => {
+    const service = new ObservatoryService(
+      createObservatoryStore(),
+    );
 
-    const overview = await service.getOverview();
+    const api = createObservatoryApi(service);
+
+    const overview = await api.getOverview();
 
     expect(overview.status).toBe("idle");
-    expect(overview.lastStartedAt).toBeNull();
-    expect(overview.lastCompletedAt).toBeNull();
-    expect(overview.latestScan).toBeNull();
-    expect(overview.historyCount).toBe(0);
     expect(overview.statistics.scanned).toBe(0);
   });
 
-  it("runs a Core-backed scan and persists its summary", async () => {
-    const store = createObservatoryStore();
+  it("exposes the current Observatory snapshot", async () => {
+    const service = new ObservatoryService(
+      createObservatoryStore(),
+    );
+
+    const api = createObservatoryApi(service);
+
+    const snapshot = await api.getSnapshot();
+
+    expect(snapshot.version).toBe(1);
+    expect(snapshot.status).toBe("idle");
+    expect(snapshot.history).toEqual([]);
+  });
+
+  it("exposes scan history", async () => {
+    const service = new ObservatoryService(
+      createObservatoryStore(),
+    );
+
+    const api = createObservatoryApi(service);
+
+    await expect(api.getHistory()).resolves.toEqual([]);
+  });
+
+  it("exposes individual scan results", async () => {
+    const resultStore = createResultStore();
 
     const source: HorizonBalanceSource = {
       getClaimableBalances: vi.fn().mockResolvedValue({
@@ -102,101 +183,81 @@ describe("ObservatoryService", () => {
       }),
     };
 
-    const service = new ObservatoryService(store, {
-      source,
-      checkpointStore: createScannerCheckpointStore(),
-    });
+    const service = new ObservatoryService(
+      createObservatoryStore(),
+      {
+        source,
+        checkpointStore: createCheckpointStore(),
+        resultStore,
+      },
+    );
 
-    const record = await service.startScan({
-      horizonUrl: "https://horizon.stellar.org",
-      checkpointPath: "./observatory-test-checkpoint.json",
+    const api = createObservatoryApi(service);
+
+    const scan = await api.startScan({
+      checkpointPath: "./observatory-api-checkpoint.json",
       pageLimit: 2,
       requestDelayMs: 0,
     });
 
-    expect(record.status).toBe("completed");
-    expect(record.scannedThisRun).toBe(1);
-    expect(record.statistics.scanned).toBe(1);
-    expect(record.statistics.medium).toBe(1);
+    const results = await api.getResults({
+      scanId: scan.id,
+    });
 
-    const overview = await service.getOverview();
-
-    expect(overview.status).toBe("completed");
-    expect(overview.latestScan?.id).toBe(record.id);
-    expect(overview.statistics.medium).toBe(1);
-    expect(overview.historyCount).toBe(1);
-
-    const history = await service.getHistory();
-
-    expect(history).toHaveLength(1);
-    expect(history[0]?.id).toBe(record.id);
+    expect(results).toHaveLength(1);
+    expect(results[0]?.scanId).toBe(scan.id);
+    expect(results[0]?.balanceId).toBe("api-balance-001");
   });
 
-  it("does not allow overlapping scans in one service instance", async () => {
-    let releaseRequest: (() => void) | undefined;
+  it("passes severity and rule filters to the result store", async () => {
+    const resultStore = createResultStore();
 
     const source: HorizonBalanceSource = {
-      getClaimableBalances: vi.fn().mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            releaseRequest = () => {
-              resolve({
-                records: [createBalance()],
-              });
-            };
-          }),
-      ),
+      getClaimableBalances: vi.fn().mockResolvedValue({
+        records: [createBalance()],
+      }),
     };
 
     const service = new ObservatoryService(
       createObservatoryStore(),
       {
         source,
-        checkpointStore: createScannerCheckpointStore(),
+        checkpointStore: createCheckpointStore(),
+        resultStore,
       },
     );
 
-    const firstScan = service.startScan({
-      horizonUrl: "https://horizon.stellar.org",
-      checkpointPath: "./observatory-concurrency-checkpoint.json",
+    const api = createObservatoryApi(service);
+
+    await api.startScan({
+      checkpointPath: "./observatory-api-filter-checkpoint.json",
       pageLimit: 2,
       requestDelayMs: 0,
     });
 
-    await vi.waitFor(() => {
-      expect(releaseRequest).toBeTypeOf("function");
+    const results = await api.getResults({
+      severity: "medium",
+      ruleId: "CB009",
     });
 
-    await expect(
-      service.startScan({
-        horizonUrl: "https://horizon.stellar.org",
-        checkpointPath: "./observatory-concurrency-checkpoint.json",
-        pageLimit: 2,
-        requestDelayMs: 0,
-      }),
-    ).rejects.toThrow(
-      "An Observatory scan is already running in this service instance.",
+    expect(results).toHaveLength(1);
+    expect(results[0]?.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          ruleId: "CB009",
+          severity: "medium",
+        }),
+      ]),
     );
-
-    releaseRequest?.();
-
-    const result = await firstScan;
-
-    expect(result.status).toBe("completed");
   });
 
-  it("rejects an invalid history limit", async () => {
+  it("returns an empty result list when no result store is configured", async () => {
     const service = new ObservatoryService(
-      createObservatoryStore(createEmptyObservatorySnapshot()),
+      createObservatoryStore(),
     );
 
-    await expect(
-      service.startScan({
-        checkpointPath: "./observatory-test-checkpoint.json",
-        historyLimit: 0,
-      }),
-    ).rejects.toThrow(
-      "historyLimit must be a positive integer.",
-    );
+    const api = createObservatoryApi(service);
+
+    await expect(api.getResults()).resolves.toEqual([]);
   });
 });

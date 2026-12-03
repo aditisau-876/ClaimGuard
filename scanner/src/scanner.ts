@@ -1,4 +1,6 @@
 
+import { randomUUID } from "node:crypto";
+
 import {
   createEmptyStatistics,
   createInitialCheckpoint,
@@ -21,6 +23,10 @@ import type {
   ScannedBalance,
 } from "./types.js";
 
+import type {
+  ScanResultStore,
+} from "./result-store.js";
+
 export type RiskEvaluator = (
   balance: HorizonClaimableBalance,
 ) => Promise<RiskFinding[]> | RiskFinding[];
@@ -28,6 +34,7 @@ export type RiskEvaluator = (
 export interface ScannerDependencies {
   source?: HorizonBalanceSource;
   checkpointStore?: CheckpointStore;
+  resultStore?: ScanResultStore;
 }
 
 const DEFAULT_HORIZON_URL = "https://horizon.stellar.org";
@@ -57,28 +64,49 @@ function addBalanceResult(
 function validateOptions(options: ScanOptions) {
   const pageLimit = options.pageLimit ?? 200;
   const requestDelayMs = options.requestDelayMs ?? 500;
-  const checkpointEveryPages = options.checkpointEveryPages ?? 1;
+  const checkpointEveryPages =
+    options.checkpointEveryPages ?? 1;
 
-  if (!Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > 200) {
-    throw new Error("pageLimit must be an integer between 1 and 200.");
+  if (
+    !Number.isInteger(pageLimit) ||
+    pageLimit < 1 ||
+    pageLimit > 200
+  ) {
+    throw new Error(
+      "pageLimit must be an integer between 1 and 200.",
+    );
   }
 
   if (!Number.isFinite(requestDelayMs) || requestDelayMs < 0) {
-    throw new Error("requestDelayMs must be a non-negative number.");
+    throw new Error(
+      "requestDelayMs must be a non-negative number.",
+    );
   }
 
   if (
     !Number.isInteger(checkpointEveryPages) ||
     checkpointEveryPages < 1
   ) {
-    throw new Error("checkpointEveryPages must be a positive integer.");
+    throw new Error(
+      "checkpointEveryPages must be a positive integer.",
+    );
   }
 
   if (
     options.maxRecords !== undefined &&
-    (!Number.isInteger(options.maxRecords) || options.maxRecords < 1)
+    (!Number.isInteger(options.maxRecords) ||
+      options.maxRecords < 1)
   ) {
-    throw new Error("maxRecords must be a positive integer.");
+    throw new Error(
+      "maxRecords must be a positive integer.",
+    );
+  }
+
+  if (
+    options.scanId !== undefined &&
+    !options.scanId.trim()
+  ) {
+    throw new Error("scanId cannot be empty.");
   }
 
   return {
@@ -100,20 +128,25 @@ export async function runClaimableBalanceScan(
   }
 
   const config = validateOptions(options);
+  const scanId = options.scanId ?? randomUUID();
 
   const source =
-    dependencies.source ?? new HorizonSource(config.horizonUrl);
+    dependencies.source ??
+    new HorizonSource(config.horizonUrl);
 
-  const store =
+  const checkpointStore =
     dependencies.checkpointStore ??
     new FileCheckpointStore(options.checkpointPath);
 
   let checkpoint: ScannerCheckpoint;
 
   if (config.resume) {
-    const saved = await store.load();
+    const saved = await checkpointStore.load();
 
-    if (saved && saved.horizonUrl !== config.horizonUrl) {
+    if (
+      saved &&
+      saved.horizonUrl !== config.horizonUrl
+    ) {
       throw new Error(
         "The saved checkpoint belongs to a different Horizon URL. Use a separate checkpoint file.",
       );
@@ -173,6 +206,14 @@ export async function runClaimableBalanceScan(
         findings,
       };
 
+      if (dependencies.resultStore) {
+        await dependencies.resultStore.append({
+          scanId,
+          scannedAt: new Date().toISOString(),
+          ...result,
+        });
+      }
+
       addBalanceResult(checkpoint.statistics, result);
 
       scannedThisRun += 1;
@@ -183,8 +224,10 @@ export async function runClaimableBalanceScan(
     checkpoint.updatedAt = new Date().toISOString();
     pagesSinceCheckpoint += 1;
 
-    if (pagesSinceCheckpoint >= config.checkpointEveryPages) {
-      await store.save(checkpoint);
+    if (
+      pagesSinceCheckpoint >= config.checkpointEveryPages
+    ) {
+      await checkpointStore.save(checkpoint);
       pagesSinceCheckpoint = 0;
     }
 
@@ -192,7 +235,10 @@ export async function runClaimableBalanceScan(
       break;
     }
 
-    if (page.records.length < config.pageLimit || !page.nextUrl) {
+    if (
+      page.records.length < config.pageLimit ||
+      !page.nextUrl
+    ) {
       completed = true;
       break;
     }
@@ -205,9 +251,10 @@ export async function runClaimableBalanceScan(
   }
 
   checkpoint.updatedAt = new Date().toISOString();
-  await store.save(checkpoint);
+  await checkpointStore.save(checkpoint);
 
   return {
+    scanId,
     completed,
     stoppedBecauseOfLimit,
     scannedThisRun,

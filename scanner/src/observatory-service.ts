@@ -10,6 +10,10 @@ import {
 } from "./scanner.js";
 
 import {
+  FileScanResultStore,
+} from "./result-store.js";
+
+import {
   createEmptyObservatorySnapshot,
   limitObservatoryHistory,
 } from "./observatory-store.js";
@@ -30,14 +34,18 @@ import type {
   ScannerDependencies,
 } from "./scanner.js";
 
+import type {
+  ScanResultQuery,
+  ScanResultRecord,
+  ScanResultStore,
+} from "./result-store.js";
+
 const DEFAULT_HISTORY_LIMIT = 25;
 
 function cloneStatistics(
   statistics: RiskStatistics,
 ): RiskStatistics {
-  return {
-    ...statistics,
-  };
+  return { ...statistics };
 }
 
 function getErrorMessage(error: unknown): string {
@@ -57,7 +65,8 @@ function createOverview(
     lastCompletedAt: snapshot.lastCompletedAt,
     latestScan: snapshot.latestScan,
     statistics:
-      snapshot.latestScan?.statistics ?? createEmptyStatistics(),
+      snapshot.latestScan?.statistics ??
+      createEmptyStatistics(),
     historyCount: snapshot.history.length,
     updatedAt: snapshot.updatedAt,
   };
@@ -65,11 +74,14 @@ function createOverview(
 
 export class ObservatoryService {
   private scanInProgress = false;
+  private resultStore: ScanResultStore | undefined;
 
   constructor(
     private readonly store: ObservatoryStore,
     private readonly scannerDependencies: ScannerDependencies = {},
-  ) {}
+  ) {
+    this.resultStore = scannerDependencies.resultStore;
+  }
 
   async getSnapshot(): Promise<ObservatorySnapshot> {
     return (
@@ -79,15 +91,22 @@ export class ObservatoryService {
   }
 
   async getOverview(): Promise<ObservatoryOverview> {
-    const snapshot = await this.getSnapshot();
-
-    return createOverview(snapshot);
+    return createOverview(await this.getSnapshot());
   }
 
   async getHistory(): Promise<ObservatoryScanRecord[]> {
     const snapshot = await this.getSnapshot();
-
     return snapshot.history;
+  }
+
+  async getResults(
+    query: ScanResultQuery = {},
+  ): Promise<ScanResultRecord[]> {
+    if (!this.resultStore) {
+      return [];
+    }
+
+    return this.resultStore.list(query);
   }
 
   async startScan(
@@ -145,10 +164,25 @@ export class ObservatoryService {
     try {
       await this.store.save(runningSnapshot);
 
+      // Reuse one result store for all scans handled by this service.
+      // Inject a FileScanResultStore in ScannerDependencies to use a
+      // stable file path across application restarts.
+      this.resultStore ??= new FileScanResultStore(
+        `${options.checkpointPath}.results.jsonl`,
+      );
+
+      const dependencies: ScannerDependencies = {
+        ...this.scannerDependencies,
+        resultStore: this.resultStore,
+      };
+
       const result = await runClaimableBalanceScan(
-        options,
+        {
+          ...options,
+          scanId: runningRecord.id,
+        },
         undefined,
-        this.scannerDependencies,
+        dependencies,
       );
 
       const finishedAt = new Date().toISOString();
@@ -159,7 +193,8 @@ export class ObservatoryService {
         finishedAt,
         scannedThisRun: result.scannedThisRun,
         completed: result.completed,
-        stoppedBecauseOfLimit: result.stoppedBecauseOfLimit,
+        stoppedBecauseOfLimit:
+          result.stoppedBecauseOfLimit,
         statistics: cloneStatistics(
           result.checkpoint.statistics,
         ),
