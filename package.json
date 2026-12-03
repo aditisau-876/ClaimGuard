@@ -12,12 +12,12 @@
   "scripts": {
     "dev": "pnpm --filter @claimguard/web dev",
     "dev:dashboard": "pnpm --filter @claimguard/dashboard dev",
-    "build": "pnpm -r --filter '!@claimguard/web' --if-present run build",
+    "build": "pnpm -r --if-present run build",
     "test": "pnpm -r --if-present run test",
     "test:watch": "pnpm -r --if-present run test:watch",
     "test:coverage": "pnpm -r --if-present run test:coverage",
-    "lint": "pnpm -r --filter '!@claimguard/web' --if-present run lint",
-    "typecheck": "pnpm -r --filter '!@claimguard/web' --if-present run typecheck",
+    "lint": "pnpm -r --if-present run lint",
+    "typecheck": "pnpm -r --if-present run typecheck",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "clean": "pnpm -r --if-present run clean"
