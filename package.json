@@ -17,7 +17,7 @@
     "test:watch": "pnpm -r --if-present run test:watch",
     "test:coverage": "pnpm -r --if-present run test:coverage",
     "lint": "pnpm -r --if-present run lint",
-    "typecheck": "pnpm --filter @claimguard/shared build && pnpm -r --if-present run typecheck",
+    "typecheck": "pnpm -r --if-present run build && pnpm -r --if-present run typecheck",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "clean": "pnpm -r --if-present run clean"
