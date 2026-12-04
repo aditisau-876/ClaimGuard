@@ -45,6 +45,20 @@ export interface WatcherBalanceState {
   error?: string;
 }
 
+export interface WatcherTarget {
+  balanceId: string;
+  label?: string;
+  createdAt?: string;
+  alertBeforeSeconds?: number;
+}
+
+export interface AddWatcherTargetInput {
+  balanceId: string;
+  label?: string;
+  createdAt?: string;
+  alertBeforeSeconds?: number;
+}
+
 export interface WatcherStatus {
   scheduler: {
     started: boolean;
@@ -164,6 +178,32 @@ export const watcherApi = {
       offset: number;
       items: WatcherQueueItem[];
     }>("/queue?limit=50&offset=0", token);
+  },
+
+  getTargets(token: string) {
+    return request<{ targets: WatcherTarget[] }>(
+      "/targets",
+      token,
+    );
+  },
+
+  addTarget(token: string, input: AddWatcherTargetInput) {
+    return request<{ target: WatcherTarget }>(
+      "/targets",
+      token,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  removeTarget(token: string, balanceId: string) {
+    return request<{ removed: boolean }>(
+      `/targets/${encodeURIComponent(balanceId)}`,
+      token,
+      { method: "DELETE" },
+    );
   },
 
   runNow(token: string) {

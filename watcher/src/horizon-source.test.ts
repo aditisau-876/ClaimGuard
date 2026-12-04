@@ -1,9 +1,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  HorizonWatchSource,
-} from "./horizon-source.js";
+import { HorizonWatchSource } from "./horizon-source.js";
 
 describe("HorizonWatchSource", () => {
   it("loads and validates a claimable balance", async () => {
@@ -38,9 +36,7 @@ describe("HorizonWatchSource", () => {
       fetcher,
     );
 
-    const result = await source.getClaimableBalance(
-      "balance-123",
-    );
+    const result = await source.getClaimableBalance("balance-123");
 
     expect(result?.id).toBe("balance-123");
     expect(result?.asset).toBe("native");

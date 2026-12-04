@@ -26,22 +26,67 @@ type DurableAlertServicePort = Pick<
   "initialize" | "enqueueMany" | "processPending"
 >;
 
-type WatcherPort = Pick<
-  ClaimableBalanceWatcher,
-  "runCycle"
->;
+type WatcherPort = Pick<ClaimableBalanceWatcher, "runCycle">;
 
-/**
- * Runs claimable-balance monitoring on a schedule and persists
- * generated alerts before attempting external delivery.
- *
- * Delivery is handled by DurableAlertService and its persistent queue.
- * This service never signs or submits Stellar transactions.
- */
+function validateTargets(targets: readonly WatchTarget[]): WatchTarget[] {
+  if (!Array.isArray(targets) || targets.length === 0) {
+    throw new Error("At least one watch target is required.");
+  }
+
+  const seen = new Set<string>();
+
+  return targets.map((target) => {
+    if (
+      typeof target.balanceId !== "string" ||
+      !target.balanceId.trim()
+    ) {
+      throw new Error("Every watch target requires a balance ID.");
+    }
+
+    const balanceId = target.balanceId.trim();
+
+    if (seen.has(balanceId)) {
+      throw new Error(`Duplicate watch target: ${balanceId}`);
+    }
+
+    seen.add(balanceId);
+
+    if (
+      target.createdAt !== undefined &&
+      !Number.isFinite(Date.parse(target.createdAt))
+    ) {
+      throw new Error(`Invalid createdAt timestamp for ${balanceId}.`);
+    }
+
+    if (
+      target.alertBeforeSeconds !== undefined &&
+      (
+        !Number.isSafeInteger(target.alertBeforeSeconds) ||
+        target.alertBeforeSeconds < 0
+      )
+    ) {
+      throw new Error(
+        `alertBeforeSeconds must be a non-negative integer for ${balanceId}.`,
+      );
+    }
+
+    return {
+      balanceId,
+      ...(target.label !== undefined ? { label: target.label } : {}),
+      ...(target.createdAt !== undefined
+        ? { createdAt: target.createdAt }
+        : {}),
+      ...(target.alertBeforeSeconds !== undefined
+        ? { alertBeforeSeconds: target.alertBeforeSeconds }
+        : {}),
+    };
+  });
+}
+
 export class DurableScheduledWatcherService {
   private readonly scheduler: WatcherScheduler;
   private readonly watcher: WatcherPort;
-  private readonly targets: readonly WatchTarget[];
+  private targets: WatchTarget[];
   private readonly alertService: DurableAlertServicePort;
 
   private initialized = false;
@@ -55,23 +100,15 @@ export class DurableScheduledWatcherService {
     alertService: DurableAlertServicePort,
     options: DurableScheduledWatcherOptions,
   ) {
-    if (targets.length === 0) {
-      throw new Error(
-        "At least one watch target is required.",
-      );
-    }
-
     if (
       !Number.isSafeInteger(options.intervalMs) ||
       options.intervalMs <= 0
     ) {
-      throw new Error(
-        "intervalMs must be a positive safe integer.",
-      );
+      throw new Error("intervalMs must be a positive safe integer.");
     }
 
     this.watcher = watcher;
-    this.targets = [...targets];
+    this.targets = validateTargets(targets);
     this.alertService = alertService;
 
     const schedulerOptions = {
@@ -90,9 +127,6 @@ export class DurableScheduledWatcherService {
     );
   }
 
-  /**
-   * Current scheduler and monitoring status.
-   */
   get status() {
     return {
       scheduler: this.scheduler.status,
@@ -101,15 +135,16 @@ export class DurableScheduledWatcherService {
     };
   }
 
-  /**
-   * Initialize persistent delivery storage.
-   *
-   * Safe to call more than once, including concurrently.
-   */
+  getTargets(): WatchTarget[] {
+    return this.targets.map((target) => ({ ...target }));
+  }
+
+  replaceTargets(targets: readonly WatchTarget[]): void {
+    this.targets = validateTargets(targets);
+  }
+
   async initialize(): Promise<void> {
-    if (this.initialized) {
-      return;
-    }
+    if (this.initialized) return;
 
     if (this.initialization !== null) {
       await this.initialization;
@@ -131,53 +166,30 @@ export class DurableScheduledWatcherService {
     }
   }
 
-  /**
-   * Start recurring monitoring.
-   *
-   * initialize() must be called first.
-   */
   start(): void {
     this.assertInitialized();
     this.scheduler.start();
   }
 
-  /**
-   * Stop scheduled monitoring and wait for an active cycle.
-   */
   async stop(): Promise<void> {
     await this.scheduler.stop();
   }
 
-  /**
-   * Execute one monitoring cycle immediately.
-   *
-   * The scheduler handles execution errors through onSchedulerError.
-   * In case of failure, this method returns null.
-   */
   async runNow(): Promise<DurableScheduledWatcherRunResult | null> {
     this.assertInitialized();
-
     await this.scheduler.runNow();
-
     return this.lastRunResult;
   }
 
-  /**
-   * Run monitoring, persist new alerts, then process pending deliveries.
-   */
   private async executeCycle(): Promise<DurableScheduledWatcherRunResult> {
     this.lastRunResult = null;
 
-    // Step 1: Check all configured claimable balances.
-    const cycle = await this.watcher.runCycle([...this.targets]);
+    const cycle = await this.watcher.runCycle(this.getTargets());
 
-    // Step 2: Persist newly generated alerts before delivery.
     if (cycle.alerts.length > 0) {
       await this.alertService.enqueueMany(cycle.alerts);
     }
 
-    // Step 3: Process all alerts whose retry time has arrived.
-    // This also processes alerts left pending by previous cycles.
     const delivery = await this.alertService.processPending();
 
     const result: DurableScheduledWatcherRunResult = {
@@ -186,7 +198,6 @@ export class DurableScheduledWatcherService {
     };
 
     this.lastRunResult = result;
-
     return result;
   }
 

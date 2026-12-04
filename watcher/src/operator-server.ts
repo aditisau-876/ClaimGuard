@@ -7,6 +7,7 @@ import { WebhookAlertSink } from "./webhook-sink.js";
 import { DiscordWebhookAlertSink } from "./discord-webhook-sink.js";
 import { DurableAlertService } from "./durable-alert-service.js";
 import { DurableScheduledWatcherService } from "./durable-scheduled-watcher.js";
+import { FileWatchTargetStore } from "./target-store.js";
 import { createWatcherOperatorHttpServer } from "./operator-http-server.js";
 import { parseWatcherRuntimeConfig } from "./runtime-config.js";
 
@@ -49,9 +50,14 @@ async function main(): Promise<void> {
     },
   );
 
+  const targetStore = new FileWatchTargetStore(config.targetStorePath);
+  await targetStore.initialize(config.targets);
+
+  const persistedTargets = await targetStore.getAll();
+
   const scheduledWatcher = new DurableScheduledWatcherService(
     watcher,
-    config.targets,
+    persistedTargets,
     alertService,
     {
       intervalMs: config.intervalMs,
@@ -78,6 +84,12 @@ async function main(): Promise<void> {
       port: config.apiPort,
       operatorToken: config.operatorToken,
     },
+    {
+      targetStore,
+      onTargetsChanged: (targets) => {
+        scheduledWatcher.replaceTargets(targets);
+      },
+    },
   );
 
   const address = await operatorServer.start();
@@ -90,11 +102,13 @@ async function main(): Promise<void> {
       `Operator API: http://127.0.0.1:${address.port}`,
       `Horizon: ${config.horizonUrl}`,
       `Monitoring interval: ${config.intervalMs} ms`,
-      `Configured targets: ${config.targets.length}`,
+      `Configured targets: ${persistedTargets.length}`,
       `Snapshot file: ${config.snapshotPath}`,
       `Delivery queue: ${config.queueFilePath}`,
+      `Target registry: ${config.targetStorePath}`,
       `Webhook provider: ${config.webhookProvider}`,
       "Durable delivery queue: enabled",
+      "Persistent target registry: enabled",
       "Status: running",
       "",
     ].join("\n"),
@@ -105,9 +119,7 @@ async function main(): Promise<void> {
   let shuttingDown = false;
 
   async function shutdown(signal: string): Promise<void> {
-    if (shuttingDown) {
-      return;
-    }
+    if (shuttingDown) return;
 
     shuttingDown = true;
 
@@ -125,9 +137,7 @@ async function main(): Promise<void> {
     } catch (error: unknown) {
       process.stderr.write(
         `Watcher shutdown failed: ${
-          error instanceof Error
-            ? error.message
-            : String(error)
+          error instanceof Error ? error.message : String(error)
         }\n`,
       );
 

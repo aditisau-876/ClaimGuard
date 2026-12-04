@@ -1,16 +1,17 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  Activity,
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
   Clock3,
   LoaderCircle,
   Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Trash2,
   Wifi,
   WifiOff,
 } from "lucide-react";
@@ -18,9 +19,11 @@ import {
 import {
   watcherApi,
   WatcherApiError,
+  type AddWatcherTargetInput,
   type WatcherQueueItem,
   type WatcherQueueStats,
   type WatcherStatus,
+  type WatcherTarget,
 } from "./watcher-api";
 
 function formatDate(value: string | null | undefined): string {
@@ -59,29 +62,47 @@ export default function WatcherPanel() {
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const [status, setStatus] = useState<WatcherStatus | null>(null);
   const [stats, setStats] = useState<WatcherQueueStats | null>(null);
   const [items, setItems] = useState<WatcherQueueItem[]>([]);
+  const [targets, setTargets] = useState<WatcherTarget[]>([]);
 
   const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [addingTarget, setAddingTarget] = useState(false);
+  const [removingTargetId, setRemovingTargetId] = useState<string | null>(null);
+
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newBalanceId, setNewBalanceId] = useState("");
+  const [newLabel, setNewLabel] = useState("");
+  const [newCreatedAt, setNewCreatedAt] = useState("");
+  const [newAlertBeforeSeconds, setNewAlertBeforeSeconds] = useState("3600");
 
   const refresh = useCallback(async (credential: string) => {
-    const [statusResponse, statsResponse, queueResponse] =
-      await Promise.all([
-        watcherApi.getStatus(credential),
-        watcherApi.getQueueStats(credential),
-        watcherApi.getQueue(credential),
-      ]);
+    const [
+      statusResponse,
+      statsResponse,
+      queueResponse,
+      targetsResponse,
+    ] = await Promise.all([
+      watcherApi.getStatus(credential),
+      watcherApi.getQueueStats(credential),
+      watcherApi.getQueue(credential),
+      watcherApi.getTargets(credential),
+    ]);
 
     setStatus(statusResponse.status);
     setStats(statsResponse.stats);
     setItems(queueResponse.items);
+    setTargets(targetsResponse.targets);
     setConnected(true);
   }, []);
 
   async function connect() {
-    if (token.trim().length < 32) {
+    const credential = token.trim();
+
+    if (credential.length < 32) {
       setError("Enter your valid operator token (at least 32 characters).");
       return;
     }
@@ -90,7 +111,7 @@ export default function WatcherPanel() {
     setError(null);
 
     try {
-      await refresh(token.trim());
+      await refresh(credential);
     } catch (requestError: unknown) {
       setConnected(false);
       setError(errorMessage(requestError));
@@ -102,6 +123,7 @@ export default function WatcherPanel() {
   async function refreshDashboard() {
     setLoading(true);
     setError(null);
+    setNotice(null);
 
     try {
       await refresh(token.trim());
@@ -115,10 +137,12 @@ export default function WatcherPanel() {
   async function runWatcher() {
     setRunning(true);
     setError(null);
+    setNotice(null);
 
     try {
       await watcherApi.runNow(token.trim());
       await refresh(token.trim());
+      setNotice("Watcher check completed.");
     } catch (requestError: unknown) {
       setError(errorMessage(requestError));
     } finally {
@@ -129,14 +153,102 @@ export default function WatcherPanel() {
   async function retryDelivery(id: string) {
     setRetryingId(id);
     setError(null);
+    setNotice(null);
 
     try {
       await watcherApi.retryDelivery(token.trim(), id);
       await refresh(token.trim());
+      setNotice("Delivery moved back into the retry queue.");
     } catch (requestError: unknown) {
       setError(errorMessage(requestError));
     } finally {
       setRetryingId(null);
+    }
+  }
+
+  async function addTarget(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    const balanceId = newBalanceId.trim();
+
+    if (!balanceId) {
+      setError("Enter a claimable balance ID.");
+      return;
+    }
+
+    const input: AddWatcherTargetInput = {
+      balanceId,
+    };
+
+    if (newLabel.trim()) {
+      input.label = newLabel.trim();
+    }
+
+    if (newCreatedAt.trim()) {
+      const parsedDate = new Date(newCreatedAt);
+
+      if (Number.isNaN(parsedDate.getTime())) {
+        setError("Enter a valid creation date and time.");
+        return;
+      }
+
+      input.createdAt = parsedDate.toISOString();
+    }
+
+    if (newAlertBeforeSeconds.trim()) {
+      const seconds = Number(newAlertBeforeSeconds);
+
+      if (
+        !Number.isSafeInteger(seconds) ||
+        seconds < 0
+      ) {
+        setError("Alert lead time must be a non-negative whole number of seconds.");
+        return;
+      }
+
+      input.alertBeforeSeconds = seconds;
+    }
+
+    setAddingTarget(true);
+    setError(null);
+    setNotice(null);
+
+    try {
+      await watcherApi.addTarget(token.trim(), input);
+      await refresh(token.trim());
+
+      setNewBalanceId("");
+      setNewLabel("");
+      setNewCreatedAt("");
+      setNewAlertBeforeSeconds("3600");
+      setShowAddForm(false);
+      setNotice("Claimable balance added to monitoring.");
+    } catch (requestError: unknown) {
+      setError(errorMessage(requestError));
+    } finally {
+      setAddingTarget(false);
+    }
+  }
+
+  async function removeTarget(balanceId: string) {
+    const confirmed = window.confirm(
+      "Remove this claimable balance from monitoring? This does not affect the balance on Stellar.",
+    );
+
+    if (!confirmed) return;
+
+    setRemovingTargetId(balanceId);
+    setError(null);
+    setNotice(null);
+
+    try {
+      await watcherApi.removeTarget(token.trim(), balanceId);
+      await refresh(token.trim());
+      setNotice("Watch target removed.");
+    } catch (requestError: unknown) {
+      setError(errorMessage(requestError));
+    } finally {
+      setRemovingTargetId(null);
     }
   }
 
@@ -256,7 +368,7 @@ export default function WatcherPanel() {
           <div className="watcher-stats-grid">
             <div className="watcher-stat">
               <span>Monitored balances</span>
-              <strong>{status?.targetCount ?? 0}</strong>
+              <strong>{targets.length}</strong>
               <small>Configured watch targets</small>
             </div>
 
@@ -282,60 +394,196 @@ export default function WatcherPanel() {
           <div className="watcher-section">
             <div className="watcher-section-heading">
               <div>
-                <div className="eyebrow">LIVE MONITORING</div>
-                <h3>Monitored balances</h3>
+                <div className="eyebrow">TARGET MANAGEMENT</div>
+                <h3>Watch targets</h3>
               </div>
-              <Activity size={18} />
+
+              <button
+                type="button"
+                className="button button-primary watcher-add-button"
+                onClick={() => {
+                  setShowAddForm((current) => !current);
+                  setError(null);
+                }}
+              >
+                <Plus size={15} />
+                {showAddForm ? "Close form" : "Add balance"}
+              </button>
             </div>
 
-            {balanceStates.length === 0 ? (
+            {showAddForm && (
+              <form className="watcher-target-form" onSubmit={(event) => void addTarget(event)}>
+                <div className="watcher-form-intro">
+                  <strong>Add a claimable balance</strong>
+                  <p>
+                    Enter the balance ID from Stellar. The watcher will begin
+                    checking it during its next monitoring cycle.
+                  </p>
+                </div>
+
+                <label>
+                  Claimable balance ID <span>Required</span>
+                  <input
+                    value={newBalanceId}
+                    onChange={(event) => setNewBalanceId(event.target.value)}
+                    placeholder="Enter the full claimable balance ID"
+                    autoComplete="off"
+                    required
+                  />
+                </label>
+
+                <label>
+                  Display label <span>Optional</span>
+                  <input
+                    value={newLabel}
+                    onChange={(event) => setNewLabel(event.target.value)}
+                    placeholder="e.g. Treasury payment"
+                    maxLength={80}
+                  />
+                </label>
+
+                <label>
+                  Balance creation date and time <span>Optional</span>
+                  <input
+                    type="datetime-local"
+                    value={newCreatedAt}
+                    onChange={(event) => setNewCreatedAt(event.target.value)}
+                  />
+                  <small>
+                    Needed when the balance uses relative-time predicates.
+                    Use the actual creation time when known.
+                  </small>
+                </label>
+
+                <label>
+                  Alert before deadline (seconds) <span>Optional</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={newAlertBeforeSeconds}
+                    onChange={(event) => setNewAlertBeforeSeconds(event.target.value)}
+                    placeholder="3600"
+                  />
+                  <small>
+                    3600 seconds = 1 hour. Set 0 to disable the early warning.
+                  </small>
+                </label>
+
+                <div className="watcher-form-actions">
+                  <button
+                    type="button"
+                    className="button button-ghost"
+                    disabled={addingTarget}
+                    onClick={() => setShowAddForm(false)}
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="submit"
+                    className="button button-primary"
+                    disabled={addingTarget || !newBalanceId.trim()}
+                  >
+                    {addingTarget ? (
+                      <LoaderCircle size={15} className="spin" />
+                    ) : (
+                      <Plus size={15} />
+                    )}
+                    {addingTarget ? "Adding…" : "Add to watcher"}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {targets.length === 0 ? (
               <div className="watcher-empty">
-                No monitoring cycle has completed yet.
+                No claimable balances are configured for monitoring.
+                Use “Add balance” to create your first watch target.
               </div>
             ) : (
               <div className="watcher-balance-list">
-                {balanceStates.map((balance) => (
-                  <article className="watcher-balance" key={balance.balanceId}>
-                    <div className="watcher-balance-top">
-                      <div>
-                        <strong>{balance.label || "Claimable balance"}</strong>
-                        <code>{balance.balanceId}</code>
+                {targets.map((target) => {
+                  const state = balanceStates.find(
+                    (item) => item.balanceId === target.balanceId,
+                  );
+
+                  return (
+                    <article className="watcher-balance" key={target.balanceId}>
+                      <div className="watcher-balance-top">
+                        <div>
+                          <strong>{target.label || "Claimable balance"}</strong>
+                          <code>{target.balanceId}</code>
+                        </div>
+
+                        <button
+                          type="button"
+                          className="button button-danger-ghost watcher-remove-button"
+                          disabled={removingTargetId === target.balanceId}
+                          onClick={() => void removeTarget(target.balanceId)}
+                          aria-label={`Remove ${target.label || target.balanceId}`}
+                          title="Remove watch target"
+                        >
+                          {removingTargetId === target.balanceId ? (
+                            <LoaderCircle size={15} className="spin" />
+                          ) : (
+                            <Trash2 size={15} />
+                          )}
+                          Remove
+                        </button>
                       </div>
-                      <span className={`watcher-claimability ${balance.claimability}`}>
-                        {claimabilityLabel(balance.claimability)}
-                      </span>
-                    </div>
 
-                    <div className="watcher-balance-meta">
-                      <span>Asset: {balance.asset ?? "—"}</span>
-                      <span>Amount: {balance.amount ?? "—"}</span>
-                      <span>Claimants currently eligible: {balance.activeClaimants.length}</span>
-                    </div>
-
-                    <div className="watcher-balance-footer">
-                      <span>
-                        <Clock3 size={13} />
-                        Checked: {formatDate(balance.lastCheckedAt)}
-                      </span>
-                      <span>
-                        Next deadline: {formatDate(balance.nextDeadlineAt)}
-                      </span>
-                    </div>
-
-                    {balance.error && (
-                      <div className="watcher-inline-error">
-                        <AlertCircle size={14} />
-                        {balance.error}
+                      <div className="watcher-balance-meta">
+                        <span>
+                          Monitoring: {state ? claimabilityLabel(state.claimability) : "Awaiting first check"}
+                        </span>
+                        <span>
+                          Alert lead time: {target.alertBeforeSeconds ?? 0} seconds
+                        </span>
+                        {target.createdAt && (
+                          <span>
+                            Created: {formatDate(target.createdAt)}
+                          </span>
+                        )}
                       </div>
-                    )}
 
-                    {balance.relativeTimeUnknown && (
-                      <div className="watcher-inline-warning">
-                        Relative-time predicate cannot currently be evaluated.
-                      </div>
-                    )}
-                  </article>
-                ))}
+                      {state && (
+                        <>
+                          <div className="watcher-balance-meta">
+                            <span>Asset: {state.asset ?? "—"}</span>
+                            <span>Amount: {state.amount ?? "—"}</span>
+                            <span>
+                              Eligible claimants: {state.activeClaimants.length}
+                            </span>
+                          </div>
+
+                          <div className="watcher-balance-footer">
+                            <span>
+                              <Clock3 size={13} />
+                              Checked: {formatDate(state.lastCheckedAt)}
+                            </span>
+                            <span>
+                              Next deadline: {formatDate(state.nextDeadlineAt)}
+                            </span>
+                          </div>
+
+                          {state.error && (
+                            <div className="watcher-inline-error">
+                              <AlertCircle size={14} />
+                              {state.error}
+                            </div>
+                          )}
+
+                          {state.relativeTimeUnknown && (
+                            <div className="watcher-inline-warning">
+                              Relative-time predicate cannot currently be evaluated.
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -416,6 +664,20 @@ export default function WatcherPanel() {
             </div>
           )}
         </>
+      )}
+
+      {notice && (
+        <div className="watcher-success-banner">
+          <CheckCircle2 size={16} />
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss message"
+          >
+            ×
+          </button>
+        </div>
       )}
 
       {error && (

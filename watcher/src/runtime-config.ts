@@ -1,3 +1,4 @@
+
 import * as path from "node:path";
 import type { WatchTarget } from "./types.js";
 
@@ -7,6 +8,7 @@ export interface WatcherRuntimeConfig {
   horizonUrl: string;
   snapshotPath: string;
   queueFilePath: string;
+  targetStorePath: string;
   apiPort: number;
   operatorToken: string;
   intervalMs: number;
@@ -16,16 +18,11 @@ export interface WatcherRuntimeConfig {
   webhookSecret: string | undefined;
 }
 
-function required(
-  env: NodeJS.ProcessEnv,
-  name: string,
-): string {
+function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name]?.trim();
 
   if (!value) {
-    throw new Error(
-      `Missing required environment variable: ${name}`,
-    );
+    throw new Error(`Missing required environment variable: ${name}`);
   }
 
   return value;
@@ -38,9 +35,7 @@ function positiveInteger(
   minimum = 1,
   maximum = Number.MAX_SAFE_INTEGER,
 ): number {
-  if (value === undefined || value.trim() === "") {
-    return fallback;
-  }
+  if (value === undefined || value.trim() === "") return fallback;
 
   const parsed = Number(value);
 
@@ -63,9 +58,7 @@ function parseTargets(value: string): WatchTarget[] {
   try {
     parsed = JSON.parse(value);
   } catch {
-    throw new Error(
-      "CLAIMGUARD_WATCHER_TARGETS must contain valid JSON.",
-    );
+    throw new Error("CLAIMGUARD_WATCHER_TARGETS must contain valid JSON.");
   }
 
   if (!Array.isArray(parsed) || parsed.length === 0) {
@@ -111,9 +104,7 @@ function parseTargets(value: string): WatchTarget[] {
       record.label !== undefined &&
       typeof record.label !== "string"
     ) {
-      throw new Error(
-        `Watcher target ${balanceId} has an invalid label.`,
-      );
+      throw new Error(`Watcher target ${balanceId} has an invalid label.`);
     }
 
     if (
@@ -144,7 +135,7 @@ function parseTargets(value: string): WatchTarget[] {
     targets.push({
       balanceId,
       ...(typeof record.label === "string"
-        ? { label: record.label }
+        ? { label: record.label.trim() }
         : {}),
       ...(typeof record.createdAt === "string"
         ? { createdAt: record.createdAt }
@@ -256,10 +247,16 @@ export function parseWatcherRuntimeConfig(
       "data/watcher-delivery-queue.json",
   );
 
+  const targetStorePath = path.resolve(
+    env.CLAIMGUARD_WATCHER_TARGETS_PATH?.trim() ||
+      "data/watcher-targets.json",
+  );
+
   return {
     horizonUrl,
     snapshotPath,
     queueFilePath,
+    targetStorePath,
     apiPort,
     operatorToken,
     intervalMs,

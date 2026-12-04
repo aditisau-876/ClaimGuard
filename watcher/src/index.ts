@@ -16,3 +16,4 @@ export * from "./delivery-worker.js";
 export * from "./durable-alert-service.js";
 export * from "./durable-scheduled-watcher.js";
 export * from "./operator-http-server.js";
+export * from "./target-store.js";
