@@ -45,6 +45,46 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.7)
 
+  apps/api:
+    dependencies:
+      '@claimguard/builder':
+        specifier: workspace:*
+        version: link:../../packages/builder
+      '@claimguard/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@claimguard/report':
+        specifier: workspace:*
+        version: link:../../packages/report
+      '@claimguard/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      dotenv:
+        specifier: ^18.0.10
+        version: 18.0.10
+    devDependencies:
+      '@stellar/stellar-sdk':
+        specifier: ^17.4.0
+        version: 17.4.0
+      '@types/node':
+        specifier: ^22.10.5
+        version: 22.20.7
+      rimraf:
+        specifier: ^6.0.1
+        version: 6.1.4
+      tsup:
+        specifier: ^8.3.5
+        version: 8.5.1(postcss@8.5.34)(tsx@4.23.15)(typescript@5.9.3)
+      tsx:
+        specifier: ^4.19.2
+        version: 4.23.15
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.7)
+
   apps/dashboard:
     dependencies:
       '@claimguard/shared':

@@ -1,0 +1,8 @@
+[
+  {
+    "balanceId": "00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535",
+    "label": "Test balance",
+    "createdAt": "2026-12-04T15:17:02Z",
+    "alertBeforeSeconds": 3600
+  }
+]

@@ -1,4 +1,3 @@
-
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -13,6 +12,16 @@ export default defineConfig({
     proxy: {
       "/api/watcher": {
         target: "http://127.0.0.1:4320",
+        changeOrigin: true,
+      },
+
+      "/api/inspector": {
+        target: "http://127.0.0.1:4330",
+        changeOrigin: true,
+      },
+
+      "/api/builder": {
+        target: "http://127.0.0.1:4330",
         changeOrigin: true,
       },
 
