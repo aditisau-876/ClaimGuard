@@ -2,8 +2,16 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
+
 import { FileDeliveryQueue } from "./delivery-queue.js";
+
 import type { WatchAlert } from "./types.js";
 
 describe("FileDeliveryQueue", () => {
@@ -17,14 +25,22 @@ describe("FileDeliveryQueue", () => {
   } as unknown as WatchAlert;
 
   beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "claimguard-queue-"));
+    directory = await mkdtemp(
+      join(tmpdir(), "claimguard-queue-"),
+    );
+
     filePath = join(directory, "delivery-queue.json");
+
     queue = new FileDeliveryQueue({ filePath });
+
     await queue.initialize();
   });
 
   afterEach(async () => {
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, {
+      recursive: true,
+      force: true,
+    });
   });
 
   it("starts with an empty queue", async () => {
@@ -74,7 +90,10 @@ describe("FileDeliveryQueue", () => {
 
   it("records a failed attempt and schedules a retry", async () => {
     const item = await queue.enqueue({ alert });
-    const nextAttempt = new Date("2026-12-02T13:00:00.000Z");
+
+    const nextAttempt = new Date(
+      "2026-12-02T13:00:00.000Z",
+    );
 
     await queue.markFailed(
       item.id,
@@ -87,7 +106,9 @@ describe("FileDeliveryQueue", () => {
     expect(stored[0]?.status).toBe("pending");
     expect(stored[0]?.attempts).toBe(1);
     expect(stored[0]?.lastError).toBe("Temporary failure");
-    expect(stored[0]?.nextAttemptAt).toBe(nextAttempt.toISOString());
+    expect(stored[0]?.nextAttemptAt).toBe(
+      nextAttempt.toISOString(),
+    );
   });
 
   it("moves permanently failed items to the dead state", async () => {
@@ -109,6 +130,7 @@ describe("FileDeliveryQueue", () => {
     const item = await queue.enqueue({ alert });
 
     const recoveredQueue = new FileDeliveryQueue({ filePath });
+
     await recoveredQueue.initialize();
 
     const recovered = await recoveredQueue.getAll();
@@ -131,7 +153,9 @@ describe("FileDeliveryQueue", () => {
   it("rejects updates for unknown delivery IDs", async () => {
     await expect(
       queue.markDelivered("missing-id"),
-    ).rejects.toThrow("Delivery queue item not found: missing-id");
+    ).rejects.toThrow(
+      "Delivery queue item not found: missing-id",
+    );
   });
 
   it("supports concurrent enqueues without losing items", async () => {
@@ -140,5 +164,79 @@ describe("FileDeliveryQueue", () => {
     );
 
     expect(await queue.getAll()).toHaveLength(10);
+  });
+
+  it("reports queue statistics", async () => {
+    const now = new Date("2026-12-02T12:00:00.000Z");
+
+    const ready = await queue.enqueue({
+      alert,
+      nextAttemptAt: new Date("2026-12-02T11:59:00.000Z"),
+    });
+
+    await queue.enqueue({
+      alert,
+      nextAttemptAt: new Date("2026-12-02T12:05:00.000Z"),
+    });
+
+    const delivered = await queue.enqueue({ alert });
+    await queue.markDelivered(delivered.id);
+
+    const dead = await queue.enqueue({ alert });
+    await queue.markFailed(
+      dead.id,
+      new Error("Permanent failure"),
+      null,
+    );
+
+    const stats = await queue.getStats(now);
+
+    expect(stats).toEqual({
+      total: 4,
+      pending: 2,
+      ready: 1,
+      scheduled: 1,
+      delivered: 1,
+      dead: 1,
+    });
+
+    expect(ready.status).toBe("pending");
+  });
+
+  it("requeues a dead item with a fresh retry allowance", async () => {
+    const item = await queue.enqueue({ alert });
+
+    await queue.markFailed(
+      item.id,
+      new Error("Permanent failure"),
+      null,
+    );
+
+    const recovered = await queue.requeueDead(item.id);
+
+    expect(recovered.status).toBe("pending");
+    expect(recovered.attempts).toBe(0);
+    expect(recovered.lastError).toBeNull();
+    expect(Date.parse(recovered.nextAttemptAt)).toBeLessThanOrEqual(
+      Date.now(),
+    );
+  });
+
+  it("does not requeue an item that is not dead", async () => {
+    const item = await queue.enqueue({ alert });
+
+    await expect(
+      queue.requeueDead(item.id),
+    ).rejects.toThrow(
+      `Delivery queue item is not dead: ${item.id}`,
+    );
+  });
+
+  it("rejects requeueing an unknown delivery ID", async () => {
+    await expect(
+      queue.requeueDead("missing-id"),
+    ).rejects.toThrow(
+      "Delivery queue item not found: missing-id",
+    );
   });
 });

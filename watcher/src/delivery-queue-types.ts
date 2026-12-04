@@ -27,3 +27,12 @@ export interface EnqueueDeliveryInput {
 export interface DeliveryQueueOptions {
   filePath: string;
 }
+
+export interface DeliveryQueueStats {
+  total: number;
+  pending: number;
+  ready: number;
+  scheduled: number;
+  delivered: number;
+  dead: number;
+}

@@ -1,12 +1,22 @@
 
 import type { WatchAlert } from "./types.js";
+
 import {
   DurableDeliveryWorker,
   type DeliveryWorkerReport,
   type DeliveryWorkerOptions,
 } from "./delivery-worker.js";
+
 import type { AlertSink } from "./alert-dispatcher.js";
-import { FileDeliveryQueue } from "./delivery-queue.js";
+
+import {
+  FileDeliveryQueue,
+} from "./delivery-queue.js";
+
+import type {
+  DeliveryQueueItem,
+  DeliveryQueueStats,
+} from "./delivery-queue-types.js";
 
 export interface DurableAlertServiceOptions extends DeliveryWorkerOptions {
   queueFilePath: string;
@@ -48,7 +58,9 @@ export class DurableAlertService {
 
   async enqueueMany(alerts: readonly WatchAlert[]): Promise<number> {
     this.ensureInitialized();
+
     const items = await this.worker.enqueueMany(alerts);
+
     return items.length;
   }
 
@@ -56,7 +68,9 @@ export class DurableAlertService {
     alerts: readonly WatchAlert[],
   ): Promise<DeliveryWorkerReport> {
     this.ensureInitialized();
+
     await this.worker.enqueueMany(alerts);
+
     return this.worker.processPending();
   }
 
@@ -70,9 +84,28 @@ export class DurableAlertService {
       : this.worker.processPending(now);
   }
 
-  async getQueueItems() {
+  async getQueueItems(): Promise<DeliveryQueueItem[]> {
     this.ensureInitialized();
+
     return this.queue.getAll();
+  }
+
+  async getQueueStats(now?: Date): Promise<DeliveryQueueStats> {
+    this.ensureInitialized();
+
+    return now === undefined
+      ? this.queue.getStats()
+      : this.queue.getStats(now);
+  }
+
+  /**
+   * Manually recover a dead-letter alert.
+   * The item becomes pending and is eligible for immediate delivery.
+   */
+  async retryDeadDelivery(id: string): Promise<DeliveryQueueItem> {
+    this.ensureInitialized();
+
+    return this.queue.requeueDead(id);
   }
 
   private ensureInitialized(): void {

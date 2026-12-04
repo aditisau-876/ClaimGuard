@@ -7,9 +7,11 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname } from "node:path";
+
 import type {
   DeliveryQueueItem,
   DeliveryQueueSnapshot,
+  DeliveryQueueStats,
   EnqueueDeliveryInput,
   DeliveryQueueOptions,
 } from "./delivery-queue-types.js";
@@ -56,13 +58,22 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function cloneItem(item: DeliveryQueueItem): DeliveryQueueItem {
+  return {
+    ...item,
+    alert: { ...item.alert },
+  };
+}
+
 export class FileDeliveryQueue {
   private readonly filePath: string;
   private readonly temporaryPath: string;
+
   private snapshot: DeliveryQueueSnapshot = {
     version: 1,
     items: [],
   };
+
   private initialized = false;
   private operation: Promise<void> = Promise.resolve();
 
@@ -93,10 +104,7 @@ export class FileDeliveryQueue {
 
         this.snapshot = parsed;
       } catch (error: unknown) {
-        if (
-          isRecord(error) &&
-          error.code === "ENOENT"
-        ) {
+        if (isRecord(error) && error.code === "ENOENT") {
           this.snapshot = { version: 1, items: [] };
           await this.persist();
         } else {
@@ -113,6 +121,14 @@ export class FileDeliveryQueue {
       this.ensureInitialized();
 
       const now = new Date();
+
+      if (
+        input.nextAttemptAt !== undefined &&
+        Number.isNaN(input.nextAttemptAt.getTime())
+      ) {
+        throw new Error("nextAttemptAt must be a valid date.");
+      }
+
       const item: DeliveryQueueItem = {
         id: randomUUID(),
         alert: input.alert,
@@ -120,20 +136,26 @@ export class FileDeliveryQueue {
         attempts: 0,
         createdAt: now.toISOString(),
         updatedAt: now.toISOString(),
-        nextAttemptAt: (input.nextAttemptAt ?? now).toISOString(),
+        nextAttemptAt: (
+          input.nextAttemptAt ?? now
+        ).toISOString(),
         lastError: null,
       };
 
       this.snapshot.items.push(item);
       await this.persist();
 
-      return { ...item };
+      return cloneItem(item);
     });
   }
 
   async getPending(now: Date = new Date()): Promise<DeliveryQueueItem[]> {
     return this.withLock(async () => {
       this.ensureInitialized();
+
+      if (Number.isNaN(now.getTime())) {
+        throw new Error("Queue query time must be a valid date.");
+      }
 
       const nowMs = now.getTime();
 
@@ -143,14 +165,53 @@ export class FileDeliveryQueue {
             item.status === "pending" &&
             Date.parse(item.nextAttemptAt) <= nowMs,
         )
-        .map((item) => ({ ...item }));
+        .map(cloneItem);
     });
   }
 
   async getAll(): Promise<DeliveryQueueItem[]> {
     return this.withLock(async () => {
       this.ensureInitialized();
-      return this.snapshot.items.map((item) => ({ ...item }));
+      return this.snapshot.items.map(cloneItem);
+    });
+  }
+
+  async getStats(now: Date = new Date()): Promise<DeliveryQueueStats> {
+    return this.withLock(async () => {
+      this.ensureInitialized();
+
+      if (Number.isNaN(now.getTime())) {
+        throw new Error("Queue statistics time must be a valid date.");
+      }
+
+      const stats: DeliveryQueueStats = {
+        total: this.snapshot.items.length,
+        pending: 0,
+        ready: 0,
+        scheduled: 0,
+        delivered: 0,
+        dead: 0,
+      };
+
+      const nowMs = now.getTime();
+
+      for (const item of this.snapshot.items) {
+        if (item.status === "pending") {
+          stats.pending += 1;
+
+          if (Date.parse(item.nextAttemptAt) <= nowMs) {
+            stats.ready += 1;
+          } else {
+            stats.scheduled += 1;
+          }
+        } else if (item.status === "delivered") {
+          stats.delivered += 1;
+        } else {
+          stats.dead += 1;
+        }
+      }
+
+      return stats;
     });
   }
 
@@ -168,6 +229,13 @@ export class FileDeliveryQueue {
     error: unknown,
     nextAttemptAt: Date | null,
   ): Promise<void> {
+    if (
+      nextAttemptAt !== null &&
+      Number.isNaN(nextAttemptAt.getTime())
+    ) {
+      throw new Error("nextAttemptAt must be a valid date or null.");
+    }
+
     await this.updateItem(id, (item) => ({
       ...item,
       status: nextAttemptAt === null ? "dead" : "pending",
@@ -178,6 +246,53 @@ export class FileDeliveryQueue {
     }));
   }
 
+  /**
+   * Manually requeue a dead-letter item.
+   *
+   * Attempts are reset so the item receives a fresh retry allowance.
+   */
+  async requeueDead(id: string): Promise<DeliveryQueueItem> {
+    return this.withLock(async () => {
+      this.ensureInitialized();
+
+      const index = this.snapshot.items.findIndex(
+        (item) => item.id === id,
+      );
+
+      if (index < 0) {
+        throw new Error(`Delivery queue item not found: ${id}`);
+      }
+
+      const current = this.snapshot.items[index];
+
+      if (current === undefined) {
+        throw new Error(`Delivery queue item not found: ${id}`);
+      }
+
+      if (current.status !== "dead") {
+        throw new Error(
+          `Delivery queue item is not dead: ${id}`,
+        );
+      }
+
+      const now = new Date();
+
+      const updated: DeliveryQueueItem = {
+        ...current,
+        status: "pending",
+        attempts: 0,
+        updatedAt: now.toISOString(),
+        nextAttemptAt: now.toISOString(),
+        lastError: null,
+      };
+
+      this.snapshot.items[index] = updated;
+      await this.persist();
+
+      return cloneItem(updated);
+    });
+  }
+
   private async updateItem(
     id: string,
     update: (item: DeliveryQueueItem) => DeliveryQueueItem,
@@ -185,7 +300,9 @@ export class FileDeliveryQueue {
     await this.withLock(async () => {
       this.ensureInitialized();
 
-      const index = this.snapshot.items.findIndex((item) => item.id === id);
+      const index = this.snapshot.items.findIndex(
+        (item) => item.id === id,
+      );
 
       if (index < 0) {
         throw new Error(`Delivery queue item not found: ${id}`);

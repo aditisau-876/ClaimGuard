@@ -85,16 +85,17 @@ export class DurableDeliveryWorker {
       return this.activeRun;
     }
 
-    const execution = this.drain(now);
-    this.activeRun = execution;
+    // Clear activeRun as part of the returned promise itself.
+    // This guarantees cleanup completes before awaiting callers resume.
+    let execution!: Promise<DeliveryWorkerReport>;
 
-    void execution.finally(() => {
+    execution = this.drain(now).finally(() => {
       if (this.activeRun === execution) {
         this.activeRun = null;
       }
-    }).catch(() => {
-      // The original execution promise remains responsible for reporting errors.
     });
+
+    this.activeRun = execution;
 
     return execution;
   }
