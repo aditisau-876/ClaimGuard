@@ -92,10 +92,9 @@ describe("DurableDeliveryWorker", () => {
 
     const worker = createWorker(deliver);
 
-    const start = new Date();
-
     await worker.enqueue(alert);
 
+    const start = new Date(Date.now() + 1);
     const report = await worker.processPending(start);
 
     expect(report.rescheduled).toBe(1);
@@ -119,14 +118,13 @@ describe("DurableDeliveryWorker", () => {
 
     const worker = createWorker(deliver);
 
-    const start = new Date();
-
     await worker.enqueue(alert);
+
+    const start = new Date(Date.now() + 1);
 
     await worker.processPending(start);
 
     const early = new Date(start.getTime() + 500);
-
     const report = await worker.processPending(early);
 
     expect(report.inspected).toBe(0);
@@ -141,14 +139,13 @@ describe("DurableDeliveryWorker", () => {
 
     const worker = createWorker(deliver);
 
-    const start = new Date();
-
     await worker.enqueue(alert);
+
+    const start = new Date(Date.now() + 1);
 
     await worker.processPending(start);
 
     const due = new Date(start.getTime() + 1_000);
-
     const report = await worker.processPending(due);
 
     expect(deliver).toHaveBeenCalledTimes(2);
@@ -166,17 +163,18 @@ describe("DurableDeliveryWorker", () => {
 
     const worker = createWorker(deliver, 2);
 
-    const start = new Date();
-
     await worker.enqueue(alert);
+
+    const start = new Date(Date.now() + 1);
 
     await worker.processPending(start);
 
-    const report = await worker.processPending(
-      new Date(start.getTime() + 1_000),
-    );
+    const retryTime = new Date(start.getTime() + 1_000);
+    const report = await worker.processPending(retryTime);
 
+    expect(deliver).toHaveBeenCalledTimes(2);
     expect(report.dead).toBe(1);
+    expect(report.rescheduled).toBe(0);
 
     const items = await queue.getAll();
 
@@ -222,22 +220,15 @@ describe("DurableDeliveryWorker", () => {
 
     await worker.enqueue(alert);
 
-    // Start the first delivery cycle.
     const first = worker.processPending();
-
-    // Immediately request another cycle.
     const second = worker.processPending();
 
-    // Both callers must share the same active execution.
     expect(first).toBe(second);
 
-    // Wait for the actual sink delivery to begin.
-    // This avoids relying on an arbitrary number of microtasks.
     await deliveryStarted;
 
     expect(deliver).toHaveBeenCalledTimes(1);
 
-    // Complete the single active delivery.
     releaseDelivery();
 
     const [firstReport, secondReport] = await Promise.all([

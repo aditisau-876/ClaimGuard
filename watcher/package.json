@@ -1,4 +1,3 @@
-
 {
   "name": "@claimguard/watcher",
   "version": "0.1.0",
@@ -17,10 +16,14 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src",
-    "clean": "rimraf dist"
+    "clean": "rimraf dist",
+    "operator": "tsx src/operator-server.ts"
   },
   "dependencies": {
     "@claimguard/core": "workspace:*",
     "@claimguard/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
   }
 }
