@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-04T17:00:31.218Z",
+  "states": [
+    {
+      "balanceId": "00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535",
+      "label": "Test balance",
+      "status": "tracked",
+      "claimability": "not-currently-claimable",
+      "lastCheckedAt": "2026-12-04T17:00:31.218Z",
+      "asset": "native",
+      "amount": "1.0000000",
+      "lastModifiedLedger": 6074755,
+      "activeClaimants": [],
+      "nextDeadlineAt": null,
+      "relativeTimeUnknown": false
+    }
+  ],
+  "alerts": [
+    {
+      "type": "all-claim-windows-expired",
+      "balanceId": "00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535",
+      "createdAt": "2026-12-04T16:45:07.766Z",
+      "message": "All known claim windows for balance 00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535 have expired.",
+      "id": "all-claim-windows-expired:00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535::"
+    },
+    {
+      "type": "deadline-approaching",
+      "balanceId": "00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535",
+      "claimant": "GDQ3F54UXSKH5FWYKDTCYESHKQP6UBEI2SSW3SCPHUBIEHQPJ7WLSHVS",
+      "deadlineAt": "2026-12-04T16:17:02.000Z",
+      "createdAt": "2026-12-04T15:47:22.414Z",
+      "message": "Claim window for GDQ3F54UXSKH5FWYKDTCYESHKQP6UBEI2SSW3SCPHUBIEHQPJ7WLSHVS is due to expire at 2026-12-04T16:17:02.000Z.",
+      "id": "deadline-approaching:00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535:GDQ3F54UXSKH5FWYKDTCYESHKQP6UBEI2SSW3SCPHUBIEHQPJ7WLSHVS:2026-12-04T16:17:02.000Z"
+    },
+    {
+      "type": "check-failed",
+      "balanceId": "00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535",
+      "createdAt": "2026-12-04T15:20:53.306Z",
+      "message": "Could not analyze claimable balance 00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535: Horizon predicate has an invalid abs_before value.",
+      "id": "check-failed:00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535::"
+    }
+  ],
+  "emittedAlertKeys": [
+    "check-failed:00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535::",
+    "deadline-approaching:00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535:GDQ3F54UXSKH5FWYKDTCYESHKQP6UBEI2SSW3SCPHUBIEHQPJ7WLSHVS:2026-12-04T16:17:02.000Z",
+    "all-claim-windows-expired:00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535::"
+  ]
+}

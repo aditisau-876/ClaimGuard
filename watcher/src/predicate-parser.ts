@@ -13,20 +13,88 @@ function isRecord(value: unknown): value is UnknownRecord {
   );
 }
 
+function hasOwn(value: UnknownRecord, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 function parseUnsignedInteger(
   value: unknown,
   fieldName: string,
 ): bigint {
-  if (
-    typeof value !== "string" ||
-    !/^\d+$/.test(value)
-  ) {
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new Error(
+        `Horizon predicate has an invalid ${fieldName} value.`,
+      );
+    }
+
+    return BigInt(value);
+  }
+
+  if (typeof value !== "string" || !/^\d+$/.test(value)) {
     throw new Error(
       `Horizon predicate has an invalid ${fieldName} value.`,
     );
   }
 
   return BigInt(value);
+}
+
+function parseAbsoluteTimestamp(
+  value: unknown,
+): bigint {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error(
+      "Horizon predicate has an invalid abs_before value.",
+    );
+  }
+
+  const normalized = value.trim();
+
+  // Support older Horizon representations containing Unix seconds.
+  if (/^\d+$/.test(normalized)) {
+    return BigInt(normalized);
+  }
+
+  // Current Horizon representations may contain ISO-8601 timestamps.
+  const milliseconds = Date.parse(normalized);
+
+  if (!Number.isFinite(milliseconds)) {
+    throw new Error(
+      "Horizon predicate has an invalid abs_before timestamp.",
+    );
+  }
+
+  return BigInt(Math.floor(milliseconds / 1000));
+}
+
+function parseAbsolutePredicate(
+  value: UnknownRecord,
+): Predicate {
+  const epochKeys = ["abs_before_epoch", "absBeforeEpoch"];
+  const timestampKeys = ["abs_before", "absBefore"];
+
+  const epochKey = epochKeys.find((key) => hasOwn(value, key));
+  const timestampKey = timestampKeys.find((key) => hasOwn(value, key));
+
+  if (epochKey !== undefined) {
+    return {
+      kind: "beforeAbsolute",
+      timestamp: parseUnsignedInteger(
+        value[epochKey],
+        epochKey,
+      ),
+    };
+  }
+
+  if (timestampKey !== undefined) {
+    return {
+      kind: "beforeAbsolute",
+      timestamp: parseAbsoluteTimestamp(value[timestampKey]),
+    };
+  }
+
+  throw new Error("Absolute-time predicate is missing its timestamp.");
 }
 
 export function parseHorizonPredicate(
@@ -45,86 +113,89 @@ export function parseHorizonPredicate(
     );
   }
 
-  const supportedKeys = [
-    "unconditional",
+  const unconditionalKeys = ["unconditional"];
+  const absoluteKeys = [
     "abs_before",
-    "rel_before",
-    "not",
-    "and",
-    "or",
+    "abs_before_epoch",
+    "absBefore",
+    "absBeforeEpoch",
+  ];
+  const relativeKeys = ["rel_before", "relBefore"];
+  const notKeys = ["not"];
+  const andKeys = ["and"];
+  const orKeys = ["or"];
+
+  const groups = [
+    unconditionalKeys,
+    absoluteKeys,
+    relativeKeys,
+    notKeys,
+    andKeys,
+    orKeys,
   ];
 
-  const presentKeys = supportedKeys.filter((key) =>
-    Object.prototype.hasOwnProperty.call(value, key),
+  const presentGroups = groups.filter((group) =>
+    group.some((key) => hasOwn(value, key)),
   );
 
-  if (presentKeys.length !== 1) {
+  if (presentGroups.length !== 1) {
     throw new Error(
       "Predicate must contain exactly one supported predicate type.",
     );
   }
 
-  const key = presentKeys[0]!;
+  const group = presentGroups[0]!;
 
-  switch (key) {
-    case "unconditional":
-      if (value.unconditional !== true) {
-        throw new Error(
-          "Unconditional predicate must have a true value.",
-        );
-      }
-
-      return { kind: "unconditional" };
-
-    case "abs_before":
-      return {
-        kind: "beforeAbsolute",
-        timestamp: parseUnsignedInteger(
-          value.abs_before,
-          "abs_before",
-        ),
-      };
-
-    case "rel_before":
-      return {
-        kind: "beforeRelative",
-        seconds: parseUnsignedInteger(
-          value.rel_before,
-          "rel_before",
-        ),
-      };
-
-    case "not":
-      return {
-        kind: "not",
-        predicate: parseHorizonPredicate(
-          value.not,
-          depth + 1,
-        ),
-      };
-
-    case "and":
-    case "or": {
-      const children = value[key];
-
-      if (!Array.isArray(children) || children.length < 2) {
-        throw new Error(
-          `${key.toUpperCase()} predicate must contain at least two children.`,
-        );
-      }
-
-      const predicates = children.map((child) =>
-        parseHorizonPredicate(child, depth + 1),
+  if (group === unconditionalKeys) {
+    if (value.unconditional !== true) {
+      throw new Error(
+        "Unconditional predicate must have a true value.",
       );
-
-      return key === "and"
-        ? { kind: "and", predicates }
-        : { kind: "or", predicates };
     }
 
-    default:
-      throw new Error("Unsupported predicate type.");
+    return { kind: "unconditional" };
   }
+
+  if (group === absoluteKeys) {
+    return parseAbsolutePredicate(value);
+  }
+
+  if (group === relativeKeys) {
+    const key = group.find((candidate) => hasOwn(value, candidate))!;
+
+    return {
+      kind: "beforeRelative",
+      seconds: parseUnsignedInteger(value[key], key),
+    };
+  }
+
+  if (group === notKeys) {
+    return {
+      kind: "not",
+      predicate: parseHorizonPredicate(value.not, depth + 1),
+    };
+  }
+
+  if (group === andKeys || group === orKeys) {
+    const key = group[0]!;
+    const children = value[key];
+
+    if (!Array.isArray(children) || children.length < 2) {
+      throw new Error(
+        `${key.toUpperCase()} predicate must contain at least two children.`,
+      );
+    }
+
+    const predicates = children.map((child) =>
+      parseHorizonPredicate(child, depth + 1),
+    );
+
+    return key === "and"
+      ? { kind: "and", predicates }
+      : { kind: "or", predicates };
+  }
+
+  throw new Error("Unsupported predicate type.");
 }
 
 export function containsRelativeTime(
