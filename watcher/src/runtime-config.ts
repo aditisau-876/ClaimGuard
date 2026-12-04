@@ -1,6 +1,7 @@
-
 import * as path from "node:path";
 import type { WatchTarget } from "./types.js";
+
+export type WatcherWebhookProvider = "discord" | "generic";
 
 export interface WatcherRuntimeConfig {
   horizonUrl: string;
@@ -10,8 +11,9 @@ export interface WatcherRuntimeConfig {
   operatorToken: string;
   intervalMs: number;
   targets: WatchTarget[];
+  webhookProvider: WatcherWebhookProvider;
   webhookUrl: string;
-  webhookSecret: string;
+  webhookSecret: string | undefined;
 }
 
 function required(
@@ -21,7 +23,9 @@ function required(
   const value = env[name]?.trim();
 
   if (!value) {
-    throw new Error(`Missing required environment variable: ${name}`);
+    throw new Error(
+      `Missing required environment variable: ${name}`,
+    );
   }
 
   return value;
@@ -168,27 +172,50 @@ export function parseWatcherRuntimeConfig(
     );
   }
 
+  const webhookProvider =
+    (env.CLAIMGUARD_WATCHER_WEBHOOK_PROVIDER?.trim() ||
+      "generic") as WatcherWebhookProvider;
+
+  if (
+    webhookProvider !== "discord" &&
+    webhookProvider !== "generic"
+  ) {
+    throw new Error(
+      "CLAIMGUARD_WATCHER_WEBHOOK_PROVIDER must be discord or generic.",
+    );
+  }
+
   const webhookUrl = required(
     env,
     "CLAIMGUARD_WATCHER_WEBHOOK_URL",
   );
 
-  const webhookSecret = required(
-    env,
-    "CLAIMGUARD_WATCHER_WEBHOOK_SECRET",
-  );
+  let webhookSecret: string | undefined;
 
-  if (webhookSecret.length < 32) {
-    throw new Error(
-      "CLAIMGUARD_WATCHER_WEBHOOK_SECRET must contain at least 32 characters.",
+  if (webhookProvider === "generic") {
+    webhookSecret = required(
+      env,
+      "CLAIMGUARD_WATCHER_WEBHOOK_SECRET",
     );
+
+    if (webhookSecret.length < 32) {
+      throw new Error(
+        "CLAIMGUARD_WATCHER_WEBHOOK_SECRET must contain at least 32 characters.",
+      );
+    }
   }
 
   const horizonUrl =
     env.CLAIMGUARD_HORIZON_URL?.trim() ||
     "https://horizon.stellar.org";
 
-  const parsedHorizonUrl = new URL(horizonUrl);
+  let parsedHorizonUrl: URL;
+
+  try {
+    parsedHorizonUrl = new URL(horizonUrl);
+  } catch {
+    throw new Error("CLAIMGUARD_HORIZON_URL must be a valid URL.");
+  }
 
   if (
     parsedHorizonUrl.protocol !== "https:" &&
@@ -237,6 +264,7 @@ export function parseWatcherRuntimeConfig(
     operatorToken,
     intervalMs,
     targets,
+    webhookProvider,
     webhookUrl,
     webhookSecret,
   };

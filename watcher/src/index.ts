@@ -7,6 +7,7 @@ export * from "./scheduler.js";
 export * from "./alert-dispatcher.js";
 export * from "./scheduled-watcher.js";
 export * from "./webhook-sink.js";
+export * from "./discord-webhook-sink.js";
 export * from "./retrying-alert-sink.js";
 export * from "./reliable-dispatcher.js";
 export * from "./delivery-queue-types.js";

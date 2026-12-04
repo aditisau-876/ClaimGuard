@@ -10,12 +10,12 @@
         "message": "Could not analyze claimable balance 00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535: Horizon predicate has an invalid abs_before value.",
         "id": "check-failed:00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535::"
       },
-      "status": "dead",
-      "attempts": 5,
+      "status": "delivered",
+      "attempts": 0,
       "createdAt": "2026-12-04T15:20:54.943Z",
-      "updatedAt": "2026-12-04T15:24:55.279Z",
-      "nextAttemptAt": "2026-12-04T15:24:55.279Z",
-      "lastError": "Webhook delivery failed with HTTP 400."
+      "updatedAt": "2026-12-04T17:38:04.455Z",
+      "nextAttemptAt": "2026-12-04T17:37:54.772Z",
+      "lastError": null
     },
     {
       "id": "ac68004d-3cc7-4f34-a163-7660eb9ee692",
@@ -28,12 +28,12 @@
         "message": "Claim window for GDQ3F54UXSKH5FWYKDTCYESHKQP6UBEI2SSW3SCPHUBIEHQPJ7WLSHVS is due to expire at 2026-12-04T16:17:02.000Z.",
         "id": "deadline-approaching:00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535:GDQ3F54UXSKH5FWYKDTCYESHKQP6UBEI2SSW3SCPHUBIEHQPJ7WLSHVS:2026-12-04T16:17:02.000Z"
       },
-      "status": "dead",
-      "attempts": 5,
+      "status": "delivered",
+      "attempts": 0,
       "createdAt": "2026-12-04T15:47:23.890Z",
-      "updatedAt": "2026-12-04T15:50:24.351Z",
-      "nextAttemptAt": "2026-12-04T15:50:24.351Z",
-      "lastError": "Webhook delivery failed with HTTP 400."
+      "updatedAt": "2026-12-04T17:38:04.974Z",
+      "nextAttemptAt": "2026-12-04T17:37:54.775Z",
+      "lastError": null
     },
     {
       "id": "68a174ae-f242-432d-aae5-59cf9d7fe596",
@@ -44,12 +44,12 @@
         "message": "All known claim windows for balance 00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535 have expired.",
         "id": "all-claim-windows-expired:00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535::"
       },
-      "status": "dead",
-      "attempts": 5,
+      "status": "delivered",
+      "attempts": 0,
       "createdAt": "2026-12-04T16:45:10.016Z",
-      "updatedAt": "2026-12-04T16:51:33.157Z",
-      "nextAttemptAt": "2026-12-04T16:51:33.157Z",
-      "lastError": "Webhook delivery failed with HTTP 400."
+      "updatedAt": "2026-12-04T17:34:53.345Z",
+      "nextAttemptAt": "2026-12-04T17:34:42.813Z",
+      "lastError": null
     }
   ]
 }

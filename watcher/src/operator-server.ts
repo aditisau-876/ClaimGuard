@@ -1,8 +1,10 @@
-
+import "dotenv/config";
+import type { AlertSink } from "./alert-dispatcher.js";
 import { ClaimableBalanceWatcher } from "./watcher.js";
 import { FileWatcherStore } from "./store.js";
 import { HorizonWatchSource } from "./horizon-source.js";
 import { WebhookAlertSink } from "./webhook-sink.js";
+import { DiscordWebhookAlertSink } from "./discord-webhook-sink.js";
 import { DurableAlertService } from "./durable-alert-service.js";
 import { DurableScheduledWatcherService } from "./durable-scheduled-watcher.js";
 import { createWatcherOperatorHttpServer } from "./operator-http-server.js";
@@ -16,14 +18,29 @@ async function main(): Promise<void> {
     new HorizonWatchSource(config.horizonUrl),
   );
 
-  const webhookSink = new WebhookAlertSink({
-    id: "claimguard-primary-webhook",
-    url: config.webhookUrl,
-    secret: config.webhookSecret,
-  });
+  let alertSink: AlertSink;
+
+  if (config.webhookProvider === "discord") {
+    alertSink = new DiscordWebhookAlertSink({
+      id: "claimguard-discord",
+      url: config.webhookUrl,
+    });
+  } else {
+    if (!config.webhookSecret) {
+      throw new Error(
+        "A webhook secret is required for the generic webhook provider.",
+      );
+    }
+
+    alertSink = new WebhookAlertSink({
+      id: "claimguard-primary-webhook",
+      url: config.webhookUrl,
+      secret: config.webhookSecret,
+    });
+  }
 
   const alertService = new DurableAlertService(
-    webhookSink,
+    alertSink,
     {
       queueFilePath: config.queueFilePath,
       maxDeliveryCycles: 5,
@@ -76,7 +93,8 @@ async function main(): Promise<void> {
       `Configured targets: ${config.targets.length}`,
       `Snapshot file: ${config.snapshotPath}`,
       `Delivery queue: ${config.queueFilePath}`,
-      "Webhook delivery: configured",
+      `Webhook provider: ${config.webhookProvider}`,
+      "Durable delivery queue: enabled",
       "Status: running",
       "",
     ].join("\n"),

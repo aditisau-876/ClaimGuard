@@ -21,7 +21,8 @@
   },
   "dependencies": {
     "@claimguard/core": "workspace:*",
-    "@claimguard/shared": "workspace:*"
+    "@claimguard/shared": "workspace:*",
+    "dotenv": "^18.0.10"
   },
   "devDependencies": {
     "tsx": "^4.23.15"

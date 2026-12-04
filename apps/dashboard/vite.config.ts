@@ -11,6 +11,11 @@ export default defineConfig({
     strictPort: true,
 
     proxy: {
+      "/api/watcher": {
+        target: "http://127.0.0.1:4320",
+        changeOrigin: true,
+      },
+
       "/api": {
         target: "http://127.0.0.1:4318",
         changeOrigin: true,

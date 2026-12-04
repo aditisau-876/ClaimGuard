@@ -11,7 +11,8 @@ const validEnvironment: NodeJS.ProcessEnv = {
     "test-webhook-secret-with-at-least-32-characters",
   CLAIMGUARD_WATCHER_TARGETS: JSON.stringify([
     {
-      balanceId: "0000000000000000000000000000000000000000000000000000000000000001",
+      balanceId:
+        "0000000000000000000000000000000000000000000000000000000000000001",
       label: "Production treasury",
       createdAt: "2026-01-01T00:00:00.000Z",
       alertBeforeSeconds: 86_400,
@@ -20,9 +21,13 @@ const validEnvironment: NodeJS.ProcessEnv = {
 };
 
 describe("parseWatcherRuntimeConfig", () => {
-  it("parses a valid runtime configuration", () => {
+  it("parses a valid generic webhook configuration", () => {
     const config = parseWatcherRuntimeConfig(validEnvironment);
 
+    expect(config.webhookProvider).toBe("generic");
+    expect(config.webhookSecret).toBe(
+      validEnvironment.CLAIMGUARD_WATCHER_WEBHOOK_SECRET,
+    );
     expect(config.apiPort).toBe(4320);
     expect(config.intervalMs).toBe(60_000);
     expect(config.horizonUrl).toBe("https://horizon.stellar.org");
@@ -31,23 +36,56 @@ describe("parseWatcherRuntimeConfig", () => {
     expect(config.targets[0]?.alertBeforeSeconds).toBe(86_400);
   });
 
-  it("uses configured Horizon URL and polling interval", () => {
-    const config = parseWatcherRuntimeConfig({
+  it("parses Discord configuration without requiring an HMAC secret", () => {
+    const env: NodeJS.ProcessEnv = {
       ...validEnvironment,
-      CLAIMGUARD_HORIZON_URL: "https://horizon-testnet.stellar.org",
-      CLAIMGUARD_WATCHER_INTERVAL_MS: "120000",
-      CLAIMGUARD_WATCHER_API_PORT: "4325",
-    });
+      CLAIMGUARD_WATCHER_WEBHOOK_PROVIDER: "discord",
+      CLAIMGUARD_WATCHER_WEBHOOK_URL:
+        "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    };
 
-    expect(config.horizonUrl).toBe(
-      "https://horizon-testnet.stellar.org",
+    delete env.CLAIMGUARD_WATCHER_WEBHOOK_SECRET;
+
+    const config = parseWatcherRuntimeConfig(env);
+
+    expect(config.webhookProvider).toBe("discord");
+    expect(config.webhookSecret).toBeUndefined();
+    expect(config.webhookUrl).toContain("discord.com/api/webhooks/");
+  });
+
+  it("rejects unsupported webhook providers", () => {
+    expect(() =>
+      parseWatcherRuntimeConfig({
+        ...validEnvironment,
+        CLAIMGUARD_WATCHER_WEBHOOK_PROVIDER: "slack",
+      }),
+    ).toThrow(
+      "CLAIMGUARD_WATCHER_WEBHOOK_PROVIDER must be discord or generic.",
     );
-    expect(config.intervalMs).toBe(120_000);
-    expect(config.apiPort).toBe(4325);
+  });
+
+  it("requires a secret for the generic provider", () => {
+    const env: NodeJS.ProcessEnv = { ...validEnvironment };
+    delete env.CLAIMGUARD_WATCHER_WEBHOOK_SECRET;
+
+    expect(() => parseWatcherRuntimeConfig(env)).toThrow(
+      "Missing required environment variable: CLAIMGUARD_WATCHER_WEBHOOK_SECRET",
+    );
+  });
+
+  it("rejects a short generic webhook secret", () => {
+    expect(() =>
+      parseWatcherRuntimeConfig({
+        ...validEnvironment,
+        CLAIMGUARD_WATCHER_WEBHOOK_SECRET: "short",
+      }),
+    ).toThrow(
+      "CLAIMGUARD_WATCHER_WEBHOOK_SECRET must contain at least 32 characters.",
+    );
   });
 
   it("rejects a missing operator token", () => {
-    const env = { ...validEnvironment };
+    const env: NodeJS.ProcessEnv = { ...validEnvironment };
     delete env.CLAIMGUARD_WATCHER_OPERATOR_TOKEN;
 
     expect(() => parseWatcherRuntimeConfig(env)).toThrow(
@@ -66,15 +104,20 @@ describe("parseWatcherRuntimeConfig", () => {
     );
   });
 
-  it("rejects a short webhook secret", () => {
-    expect(() =>
-      parseWatcherRuntimeConfig({
-        ...validEnvironment,
-        CLAIMGUARD_WATCHER_WEBHOOK_SECRET: "short",
-      }),
-    ).toThrow(
-      "CLAIMGUARD_WATCHER_WEBHOOK_SECRET must contain at least 32 characters.",
+  it("uses configured Horizon URL and polling interval", () => {
+    const config = parseWatcherRuntimeConfig({
+      ...validEnvironment,
+      CLAIMGUARD_HORIZON_URL:
+        "https://horizon-testnet.stellar.org",
+      CLAIMGUARD_WATCHER_INTERVAL_MS: "120000",
+      CLAIMGUARD_WATCHER_API_PORT: "4325",
+    });
+
+    expect(config.horizonUrl).toBe(
+      "https://horizon-testnet.stellar.org",
     );
+    expect(config.intervalMs).toBe(120_000);
+    expect(config.apiPort).toBe(4325);
   });
 
   it("rejects invalid target JSON", () => {
@@ -141,7 +184,8 @@ describe("parseWatcherRuntimeConfig", () => {
     expect(() =>
       parseWatcherRuntimeConfig({
         ...validEnvironment,
-        CLAIMGUARD_HORIZON_URL: "http://horizon.example.com",
+        CLAIMGUARD_HORIZON_URL:
+          "http://horizon.example.com",
       }),
     ).toThrow(
       "CLAIMGUARD_HORIZON_URL must use HTTPS, except for localhost development.",
@@ -174,6 +218,17 @@ describe("parseWatcherRuntimeConfig", () => {
       }),
     ).toThrow(
       "Watcher target balance-with-invalid-time has an invalid createdAt timestamp.",
+    );
+  });
+
+  it("rejects an invalid Horizon URL", () => {
+    expect(() =>
+      parseWatcherRuntimeConfig({
+        ...validEnvironment,
+        CLAIMGUARD_HORIZON_URL: "not-a-url",
+      }),
+    ).toThrow(
+      "CLAIMGUARD_HORIZON_URL must be a valid URL.",
     );
   });
 });

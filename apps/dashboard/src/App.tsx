@@ -3,7 +3,7 @@ import {
   useEffect,
   useState,
 } from "react";
-
+import WatcherPanel from "./WatcherPanel";
 import {
   Activity,
   AlertCircle,
@@ -818,6 +818,10 @@ export default function App() {
             <Layers3 size={17} />
             <span>Scan history</span>
           </a>
+          <a className="nav-item" href="#watcher">
+            <Activity size={17} />
+            <span>Balance Watcher</span>
+          </a>
         </nav>
 
         <div className="sidebar-section-label tools-label">TOOLS</div>
@@ -944,7 +948,7 @@ export default function App() {
               </button>
             </div>
           </section>
-
+          <WatcherPanel />
           {error && (
             <div className="error-banner">
               <AlertTriangle size={18} />
