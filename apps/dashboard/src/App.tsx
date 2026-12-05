@@ -30,7 +30,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-
+import ToolsWorkspace from "./ToolsWorkspace";
 import {
   observatoryApi,
   ObservatoryApiError,
@@ -44,6 +44,7 @@ import type {
   RiskStatistics,
   ScanResultRecord,
 } from "./api.js";
+import { ApiHealthIndicator } from "./ApiHealthIndicator";
 
 const EMPTY_STATISTICS: RiskStatistics = {
   scanned: 0,
@@ -822,27 +823,69 @@ export default function App() {
             <Activity size={17} />
             <span>Balance Watcher</span>
           </a>
+          <ApiHealthIndicator />
         </nav>
 
         <div className="sidebar-section-label tools-label">TOOLS</div>
 
         <div className="sidebar-nav">
-          <div className="nav-item nav-muted">
-            <FileSearch size={17} />
-            <span>Transaction analyzer</span>
-            <span className="nav-soon">CORE</span>
-          </div>
-          <div className="nav-item nav-muted">
-            <Zap size={17} />
-            <span>Safe balance builder</span>
-            <span className="nav-soon">CORE</span>
-          </div>
-          <div className="nav-item nav-muted">
-            <Terminal size={17} />
-            <span>CLI tools</span>
-            <span className="nav-soon">CLI</span>
-          </div>
-        </div>
+  <button
+    type="button"
+    className="nav-item"
+    onClick={() => {
+      window.dispatchEvent(
+        new CustomEvent("claimguard:open-tool", {
+          detail: "analyzer",
+        }),
+      );
+      document.getElementById("tools")?.scrollIntoView({
+        behavior: "smooth",
+      });
+    }}
+  >
+    <FileSearch size={17} />
+    <span>Transaction analyzer</span>
+    <span className="nav-soon">CORE</span>
+  </button>
+
+  <button
+    type="button"
+    className="nav-item"
+    onClick={() => {
+      window.dispatchEvent(
+        new CustomEvent("claimguard:open-tool", {
+          detail: "builder",
+        }),
+      );
+      document.getElementById("tools")?.scrollIntoView({
+        behavior: "smooth",
+      });
+    }}
+  >
+    <Zap size={17} />
+    <span>Safe balance builder</span>
+    <span className="nav-soon">CORE</span>
+  </button>
+
+  <button
+    type="button"
+    className="nav-item"
+    onClick={() => {
+      window.dispatchEvent(
+        new CustomEvent("claimguard:open-tool", {
+          detail: "cli",
+        }),
+      );
+      document.getElementById("tools")?.scrollIntoView({
+        behavior: "smooth",
+      });
+    }}
+  >
+    <Terminal size={17} />
+    <span>CLI tools</span>
+    <span className="nav-soon">CLI</span>
+  </button>
+</div>
 
         <div className="sidebar-bottom">
           <div className="network-card">
@@ -949,6 +992,7 @@ export default function App() {
             </div>
           </section>
           <WatcherPanel />
+          <ToolsWorkspace />
           {error && (
             <div className="error-banner">
               <AlertTriangle size={18} />

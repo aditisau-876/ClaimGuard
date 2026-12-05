@@ -1,13 +1,13 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-04T19:25:01.598Z",
+  "updatedAt": "2026-12-05T12:23:23.771Z",
   "states": [
     {
       "balanceId": "00000000736fd1b63643d3d59d07ecbc90a43d2349ecc712ffb358c5dfda242be3f79535",
       "label": "Test balance",
       "status": "tracked",
       "claimability": "not-currently-claimable",
-      "lastCheckedAt": "2026-12-04T19:25:01.598Z",
+      "lastCheckedAt": "2026-12-05T12:23:23.771Z",
       "asset": "native",
       "amount": "1.0000000",
       "lastModifiedLedger": 6074755,

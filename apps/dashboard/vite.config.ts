@@ -35,6 +35,12 @@ export default defineConfig({
         target: "http://127.0.0.1:4318",
         changeOrigin: true,
       },
+
+      "/claimguard-api": {
+        target: "http://127.0.0.1:4330",
+        changeOrigin: false,
+        rewrite: (path) => path.replace(/^\/claimguard-api/, ""),
+      },
     },
   },
 });

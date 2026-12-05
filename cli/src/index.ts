@@ -1,6 +1,6 @@
-import { readFile, writeFile } from "node:fs/promises";
-import * as path from "node:path";
 
+import { readFile } from "node:fs/promises";
+import * as path from "node:path";
 import { Command } from "commander";
 
 import {
@@ -20,6 +20,11 @@ import {
 } from "@claimguard/report";
 
 import { getCliExitCode } from "./exit-code.js";
+import { atomicWriteTextFile } from "./atomic-output.js";
+import {
+  createBuildArtifact,
+  serializeBuildArtifact,
+} from "./build-artifact.js";
 
 type Network = "mainnet" | "testnet";
 type OutputFormat = "json" | "markdown";
@@ -50,10 +55,7 @@ function parseFormat(value: string): OutputFormat {
   return value;
 }
 
-function readRequiredString(
-  value: unknown,
-  field: string,
-): string {
+function readRequiredString(value: unknown, field: string): string {
   if (typeof value !== "string" || value.trim() === "") {
     throw new Error(`Missing or invalid "${field}".`);
   }
@@ -95,7 +97,9 @@ function parsePredicate(value: unknown, depth = 0): unknown {
     case "and":
     case "or": {
       if (!Array.isArray(value.predicates) || value.predicates.length === 0) {
-        throw new Error(`Predicate "${value.kind}" requires a non-empty predicates array.`);
+        throw new Error(
+          `Predicate "${value.kind}" requires a non-empty predicates array.`,
+        );
       }
 
       return {
@@ -219,7 +223,7 @@ async function writeOutput(
 
   const resolvedPath = path.resolve(outputPath);
 
-  await writeFile(resolvedPath, content, "utf8");
+  await atomicWriteTextFile(resolvedPath, content);
 
   process.stdout.write(`Output written to: ${resolvedPath}\n`);
 }
@@ -237,7 +241,9 @@ async function runCheck(
   const decoded = decodeTransactionXdr(xdr, options.network);
 
   if (!decoded.success) {
-    throw new Error(`XDR decoding failed (${decoded.code}): ${decoded.error}`);
+    throw new Error(
+      `XDR decoding failed (${decoded.code}): ${decoded.error}`,
+    );
   }
 
   const parsed = parseClaimableBalanceOperations(
@@ -250,11 +256,15 @@ async function runCheck(
       .map((item) => `Operation ${item.operationIndex}: ${item.message}`)
       .join("\n");
 
-    throw new Error(`One or more claimable-balance operations could not be parsed:\n${details}`);
+    throw new Error(
+      `One or more claimable-balance operations could not be parsed:\n${details}`,
+    );
   }
 
   if (parsed.operations.length === 0) {
-    throw new Error("The transaction contains no createClaimableBalance operations.");
+    throw new Error(
+      "The transaction contains no createClaimableBalance operations.",
+    );
   }
 
   const analysis = analyzeClaimGuard(parsed.operations, {
@@ -288,7 +298,9 @@ async function runInspect(
   const decoded = decodeTransactionXdr(xdr, network);
 
   if (!decoded.success) {
-    throw new Error(`XDR decoding failed (${decoded.code}): ${decoded.error}`);
+    throw new Error(
+      `XDR decoding failed (${decoded.code}): ${decoded.error}`,
+    );
   }
 
   const parsed = parseClaimableBalanceOperations(
@@ -320,9 +332,16 @@ async function runInspect(
   setExitStatus("success");
 }
 
-async function runBuild(configFile: string): Promise<void> {
+async function runBuild(
+  configFile: string,
+  outputPath?: string,
+): Promise<void> {
   const resolvedPath = path.resolve(configFile);
-  const rawConfiguration = await readFile(resolvedPath, "utf8");
+
+  const rawConfiguration = await readFile(
+    resolvedPath,
+    "utf8",
+  );
 
   let parsedConfiguration: unknown;
 
@@ -333,25 +352,50 @@ async function runBuild(configFile: string): Promise<void> {
   }
 
   const input = parseBuildConfiguration(parsedConfiguration);
+
   const result = buildSafeClaimableBalance(input);
 
-  const output = {
+  // Extract the actual finding objects from the analysis.
+  // The builder's blockingFindings and warningFindings are counts.
+  const allFindings = result.analysis.findings;
+
+  const blockingFindings = allFindings.filter(
+    (finding) =>
+      finding.severity === "critical" ||
+      finding.severity === "high",
+  );
+
+  const warningFindings = allFindings.filter(
+    (finding) =>
+      finding.severity !== "critical" &&
+      finding.severity !== "high",
+  );
+
+  const artifact = createBuildArtifact({
     network: result.network,
+    transactionXdr: result.transactionXdr,
     sourceAccount: result.sourceAccount,
     sequenceNumber: result.sequenceNumber,
     operationCount: result.operationCount,
-    transactionXdr: result.transactionXdr,
+    analysis: result.analysis,
     reviewRequired: result.reviewRequired,
-    blockingFindings: result.blockingFindings,
-    warningFindings: result.warningFindings,
+    blockingFindings,
+    warningFindings,
+    reports: {
+      json: serializeJsonReport(result.analysis),
+      markdown: createMarkdownReport(result.analysis),
+    },
     generatedAt: result.generatedAt,
-    signingNotice:
-      "This is an unsigned transaction. Review it and sign it using your own trusted wallet.",
-  };
+  });
 
-  process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
+  const output = serializeBuildArtifact(artifact);
 
-  if (result.reviewRequired || result.blockingFindings > 0) {
+  await writeOutput(output, outputPath);
+
+  if (
+    result.reviewRequired ||
+    result.blockingFindings > 0
+  ) {
     setExitStatus("risk");
     return;
   }
@@ -368,8 +412,13 @@ program
 
 program
   .command("check")
-  .description("Analyze claimable-balance operations in a transaction XDR file.")
-  .argument("<xdr-file>", "Path to a file containing base64 transaction XDR")
+  .description(
+    "Analyze claimable-balance operations in a transaction XDR file.",
+  )
+  .argument(
+    "<xdr-file>",
+    "Path to a file containing base64 transaction XDR",
+  )
   .requiredOption(
     "-n, --network <network>",
     "Stellar network: mainnet or testnet",
@@ -380,67 +429,122 @@ program
     "Report format: json or markdown",
     "markdown",
   )
-  .option("-o, --output <file>", "Write the report to a file instead of stdout")
-  .action(async (xdrFile: string, rawOptions: Record<string, unknown>) => {
-    try {
-      const options: CliOptions = {
-        network: parseNetwork(String(rawOptions.network)),
-        format: parseFormat(String(rawOptions.format)),
-        ...(typeof rawOptions.output === "string"
-          ? { output: rawOptions.output }
-          : {}),
-      };
+  .option(
+    "-o, --output <file>",
+    "Write the report to a file instead of stdout",
+  )
+  .action(
+    async (
+      xdrFile: string,
+      rawOptions: Record<string, unknown>,
+    ) => {
+      try {
+        const options: CliOptions = {
+          network: parseNetwork(String(rawOptions.network)),
+          format: parseFormat(String(rawOptions.format)),
+          ...(typeof rawOptions.output === "string"
+            ? { output: rawOptions.output }
+            : {}),
+        };
 
-      await runCheck(xdrFile, options);
-    } catch (error: unknown) {
-      process.stderr.write(
-        `${error instanceof Error ? error.message : "Unexpected CLI error."}\n`,
-      );
-      setExitStatus("error");
-    }
-  });
+        await runCheck(xdrFile, options);
+      } catch (error: unknown) {
+        process.stderr.write(
+          `${
+            error instanceof Error
+              ? error.message
+              : "Unexpected CLI error."
+          }\n`,
+        );
+
+        setExitStatus("error");
+      }
+    },
+  );
 
 program
   .command("inspect")
   .description("Decode and inspect a Stellar transaction XDR file.")
-  .argument("<xdr-file>", "Path to a file containing base64 transaction XDR")
+  .argument(
+    "<xdr-file>",
+    "Path to a file containing base64 transaction XDR",
+  )
   .requiredOption(
     "-n, --network <network>",
     "Stellar network: mainnet or testnet",
     "testnet",
   )
-  .action(async (xdrFile: string, rawOptions: Record<string, unknown>) => {
-    try {
-      await runInspect(
-        xdrFile,
-        parseNetwork(String(rawOptions.network)),
-      );
-    } catch (error: unknown) {
-      process.stderr.write(
-        `${error instanceof Error ? error.message : "Unexpected CLI error."}\n`,
-      );
-      setExitStatus("error");
-    }
-  });
+  .action(
+    async (
+      xdrFile: string,
+      rawOptions: Record<string, unknown>,
+    ) => {
+      try {
+        await runInspect(
+          xdrFile,
+          parseNetwork(String(rawOptions.network)),
+        );
+      } catch (error: unknown) {
+        process.stderr.write(
+          `${
+            error instanceof Error
+              ? error.message
+              : "Unexpected CLI error."
+          }\n`,
+        );
+
+        setExitStatus("error");
+      }
+    },
+  );
 
 program
   .command("build")
-  .description("Build and analyze an unsigned claimable-balance transaction.")
-  .argument("<config-file>", "Path to the JSON builder configuration")
-  .action(async (configFile: string) => {
-    try {
-      await runBuild(configFile);
-    } catch (error: unknown) {
-      process.stderr.write(
-        `${error instanceof Error ? error.message : "Unexpected CLI error."}\n`,
-      );
-      setExitStatus("error");
-    }
-  });
+  .description(
+    "Build and analyze an unsigned claimable-balance transaction.",
+  )
+  .argument(
+    "<config-file>",
+    "Path to the JSON builder configuration",
+  )
+  .option(
+    "-o, --output <file>",
+    "Save the complete build artifact to a JSON file",
+  )
+  .action(
+    async (
+      configFile: string,
+      rawOptions: Record<string, unknown>,
+    ) => {
+      try {
+        const outputPath =
+          typeof rawOptions.output === "string"
+            ? rawOptions.output
+            : undefined;
+
+        await runBuild(configFile, outputPath);
+      } catch (error: unknown) {
+        process.stderr.write(
+          `${
+            error instanceof Error
+              ? error.message
+              : "Unexpected CLI error."
+          }\n`,
+        );
+
+        setExitStatus("error");
+      }
+    },
+  );
 
 program.parseAsync(process.argv).catch((error: unknown) => {
   process.stderr.write(
-    `${error instanceof Error ? error.message : "Unexpected CLI error."}\n`,
+    `${
+      error instanceof Error
+        ? error.message
+        : "Unexpected CLI error."
+    }\n`,
   );
+
   setExitStatus("error");
 });

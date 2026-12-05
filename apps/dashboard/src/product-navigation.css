@@ -192,3 +192,62 @@
     transition: none;
   }
 }
+
+/* ClaimGuard sidebar tool buttons — dark theme fix */
+.sidebar-nav .nav-item,
+.sidebar .nav-item,
+button.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 42px;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent !important;
+  color: #9aaac2 !important;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: none !important;
+  transition: background 160ms ease, color 160ms ease,
+    border-color 160ms ease;
+}
+
+.sidebar-nav .nav-item:hover,
+.sidebar .nav-item:hover,
+button.nav-item:hover {
+  background: #14243a !important;
+  border-color: #263d5b;
+  color: #e4edff !important;
+}
+
+.sidebar-nav .nav-item:focus-visible,
+.sidebar .nav-item:focus-visible,
+button.nav-item:focus-visible {
+  outline: 2px solid #659cff;
+  outline-offset: 2px;
+}
+
+.sidebar-nav .nav-item svg,
+.sidebar .nav-item svg,
+button.nav-item svg {
+  flex-shrink: 0;
+  color: #8ca7d0;
+}
+
+.sidebar-nav .nav-item .nav-soon,
+.sidebar .nav-item .nav-soon,
+button.nav-item .nav-soon {
+  margin-left: auto;
+  color: #8da8ca;
+  background: transparent;
+}
+
+.sidebar-nav .nav-item:active,
+.sidebar .nav-item:active,
+button.nav-item:active {
+  background: #1a2c46 !important;
+}
