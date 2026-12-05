@@ -26,6 +26,8 @@ import {
 
 import type { Predicate } from "@claimguard/shared";
 
+import { handleLiveChecks } from "./live-checks.js";
+
 // -----------------------------------------------------------------------------
 // Types and configuration
 // -----------------------------------------------------------------------------
@@ -632,6 +634,19 @@ export function createClaimGuardApiServer(
           url.pathname === "/api/builder/build"
         ) {
           await handleBuilder(
+            request,
+            response,
+          );
+
+          return;
+        }
+
+        // Live Stellar Horizon Preflight Checks
+        if (
+          request.method === "POST" &&
+          url.pathname === "/api/live-checks"
+        ) {
+          await handleLiveChecks(
             request,
             response,
           );

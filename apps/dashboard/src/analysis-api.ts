@@ -1,3 +1,4 @@
+
 export type ClaimGuardNetwork = "mainnet" | "testnet";
 
 export interface InspectorAnalyzeInput {
@@ -30,6 +31,7 @@ export interface AnalysisReports {
 }
 
 export interface InspectorAnalyzeResponse {
+  success?: boolean;
   transaction: unknown;
   parsed: unknown;
   analysis: unknown;
@@ -38,6 +40,7 @@ export interface InspectorAnalyzeResponse {
 }
 
 export interface BuilderResponse {
+  success?: boolean;
   network: ClaimGuardNetwork;
   transactionXdr: string;
   sourceAccount: string;
@@ -50,6 +53,78 @@ export interface BuilderResponse {
   generatedAt: string;
   reports: AnalysisReports;
   signingNotice?: string;
+}
+
+export interface LiveCheckFinding {
+  id: string;
+  ruleId: string;
+  severity: "critical" | "high" | "medium" | "low" | "info";
+  title: string;
+  explanation: string;
+  whyItMatters: string;
+  recommendation: string;
+  evidence: {
+    label: string;
+    value: string;
+  }[];
+  source: "live";
+  operationIndex?: number;
+  claimant?: string;
+}
+
+export interface LiveChecksResponse {
+  success: true;
+  network: ClaimGuardNetwork;
+  checkedAt: string;
+
+  transaction: {
+    sourceAccount: string;
+    operationCount: number;
+  };
+
+  parsed: {
+    totalOperations: number;
+    claimableBalanceOperations: number;
+    successfullyParsed: number;
+    errors: unknown[];
+  };
+
+  liveChecks: {
+    accountChecks: {
+      accountId: string;
+      exists: boolean;
+      sequence?: string;
+      balances: {
+        assetCode: string;
+        assetIssuer?: string;
+        balance: string;
+        limit?: string;
+        isAuthorized?: boolean;
+        isAuthorizedToMaintainLiabilities?: boolean;
+      }[];
+    }[];
+
+    assetChecks: {
+      assetCode: string;
+      assetIssuer: string;
+      isAuthorized: boolean;
+      authRequired: boolean;
+      authRevocable: boolean;
+      clawbackEnabled: boolean;
+    }[];
+
+    reserveChecks: {
+      baseReserve: string;
+      minimumBalance: string;
+      availableBalance: string;
+      requiredBalance: string;
+      sufficient: boolean;
+    }[];
+
+    findings: LiveCheckFinding[];
+  };
+
+  limitations: string[];
 }
 
 export class AnalysisApiError extends Error {
@@ -138,6 +213,13 @@ export const analysisApi = {
   buildTransaction(input: BuilderInput) {
     return request<BuilderResponse>(
       "/api/builder/build",
+      input,
+    );
+  },
+
+  runLiveChecks(input: InspectorAnalyzeInput) {
+    return request<LiveChecksResponse>(
+      "/api/live-checks",
       input,
     );
   },

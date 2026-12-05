@@ -15,6 +15,7 @@
   "dependencies": {
     "@claimguard/builder": "workspace:*",
     "@claimguard/core": "workspace:*",
+    "@claimguard/horizon": "workspace:*",
     "@claimguard/report": "workspace:*",
     "@claimguard/shared": "workspace:*",
     "dotenv": "^18.0.10"

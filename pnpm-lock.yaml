@@ -53,6 +53,9 @@ importers:
       '@claimguard/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@claimguard/horizon':
+        specifier: workspace:*
+        version: link:../../packages/horizon
       '@claimguard/report':
         specifier: workspace:*
         version: link:../../packages/report
