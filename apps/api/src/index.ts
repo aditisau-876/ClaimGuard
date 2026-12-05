@@ -6,6 +6,18 @@ export { createClaimGuardApiServer } from "./server.js";
 import { createClaimGuardApiServer } from "./server.js";
 export { claimGuardOpenApi } from "./openapi.js";
 export { handleOpenApiRequest } from "./openapi-http.js";
+export {
+  ClaimGuardApiClient,
+  ClaimGuardApiError,
+} from "./client.js";
+
+export type {
+  ClaimGuardApiClientOptions,
+  ClaimGuardNetwork,
+  AnalyzeTransactionRequest,
+  LiveChecksRequest,
+  ClaimGuardApiErrorDetails,
+} from "./client.js";
 
 async function main(): Promise<void> {
   const rawPort = process.env.CLAIMGUARD_API_PORT ?? "4330";
