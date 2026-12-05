@@ -1,3 +1,4 @@
+
 export type RiskSeverity = "critical" | "high" | "medium" | "low" | "info";
 
 export type AnalysisSource = "static" | "live";
@@ -94,10 +95,15 @@ export interface AccountBalance {
   isAuthorizedToMaintainLiabilities?: boolean;
 }
 
+/**
+ * Issuer-level asset controls.
+ *
+ * These fields describe the issuer account's flags.
+ * They do not represent recipient trustline authorization.
+ */
 export interface AssetInfo {
   assetCode: string;
   assetIssuer: string;
-  isAuthorized: boolean;
   authRequired: boolean;
   authRevocable: boolean;
   clawbackEnabled: boolean;

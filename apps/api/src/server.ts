@@ -1,4 +1,3 @@
-
 import {
   createServer,
   type IncomingMessage,
@@ -26,8 +25,9 @@ import {
 
 import type { Predicate } from "@claimguard/shared";
 
+import { createRateLimiter } from "./rate-limiter.js";
 import { handleLiveChecks } from "./live-checks.js";
-
+import { handleOpenApiRequest } from "./openapi-http.js";
 // -----------------------------------------------------------------------------
 // Types and configuration
 // -----------------------------------------------------------------------------
@@ -50,6 +50,17 @@ const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_PREDICATE_DEPTH = 32;
 
 type UnknownRecord = Record<string, unknown>;
+
+class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode = 400,
+    readonly code = "INVALID_REQUEST",
+  ) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
 
 // -----------------------------------------------------------------------------
 // General helpers
@@ -79,9 +90,7 @@ function sendJson(
     JSON.stringify(
       payload,
       (_key, value: unknown) =>
-        typeof value === "bigint"
-          ? value.toString()
-          : value,
+        typeof value === "bigint" ? value.toString() : value,
     ),
   );
 }
@@ -93,6 +102,7 @@ function sendError(
   code: string,
 ): void {
   sendJson(response, statusCode, {
+    success: false,
     error: {
       code,
       message,
@@ -108,7 +118,7 @@ function readString(
     typeof value !== "string" ||
     value.trim().length === 0
   ) {
-    throw new Error(
+    throw new ApiRequestError(
       `A valid "${field}" value is required.`,
     );
   }
@@ -120,7 +130,7 @@ function parseNetwork(
   value: unknown,
 ): "mainnet" | "testnet" {
   if (value !== "mainnet" && value !== "testnet") {
-    throw new Error(
+    throw new ApiRequestError(
       'Network must be either "mainnet" or "testnet".',
     );
   }
@@ -135,6 +145,18 @@ function parseNetwork(
 async function readJsonBody(
   request: IncomingMessage,
 ): Promise<unknown> {
+  const contentType = request.headers["content-type"] ?? "";
+
+  if (
+    !/^application\/json(?:\s*;|$)/i.test(contentType)
+  ) {
+    throw new ApiRequestError(
+      "Content-Type must be application/json.",
+      415,
+      "UNSUPPORTED_MEDIA_TYPE",
+    );
+  }
+
   const chunks: Buffer[] = [];
   let totalBytes = 0;
 
@@ -146,8 +168,10 @@ async function readJsonBody(
     totalBytes += buffer.length;
 
     if (totalBytes > MAX_BODY_BYTES) {
-      throw new Error(
+      throw new ApiRequestError(
         "Request body exceeds the 1 MB limit.",
+        413,
+        "PAYLOAD_TOO_LARGE",
       );
     }
 
@@ -155,7 +179,7 @@ async function readJsonBody(
   }
 
   if (chunks.length === 0) {
-    throw new Error(
+    throw new ApiRequestError(
       "A JSON request body is required.",
     );
   }
@@ -165,7 +189,7 @@ async function readJsonBody(
   try {
     return JSON.parse(rawBody) as unknown;
   } catch {
-    throw new Error(
+    throw new ApiRequestError(
       "Request body must contain valid JSON.",
     );
   }
@@ -183,7 +207,7 @@ function parseBigIntValue(
     typeof value === "number" &&
     !Number.isSafeInteger(value)
   ) {
-    throw new Error(
+    throw new ApiRequestError(
       `${field} must be a safe integer or integer string.`,
     );
   }
@@ -192,14 +216,14 @@ function parseBigIntValue(
     typeof value !== "string" &&
     typeof value !== "number"
   ) {
-    throw new Error(
+    throw new ApiRequestError(
       `${field} must be an integer or integer string.`,
     );
   }
 
-  if (!/^-?\d+$/.test(String(value))) {
-    throw new Error(
-      `${field} must be a valid integer.`,
+  if (!/^\d+$/.test(String(value))) {
+    throw new ApiRequestError(
+      `${field} must be a non-negative integer.`,
     );
   }
 
@@ -211,7 +235,7 @@ function parsePredicate(
   depth = 0,
 ): Predicate {
   if (depth > MAX_PREDICATE_DEPTH) {
-    throw new Error(
+    throw new ApiRequestError(
       `Predicate nesting cannot exceed ${MAX_PREDICATE_DEPTH} levels.`,
     );
   }
@@ -220,7 +244,7 @@ function parsePredicate(
     !isRecord(value) ||
     typeof value.kind !== "string"
   ) {
-    throw new Error(
+    throw new ApiRequestError(
       "Each claimant requires a valid predicate.",
     );
   }
@@ -266,10 +290,10 @@ function parsePredicate(
     case "or": {
       if (
         !Array.isArray(value.predicates) ||
-        value.predicates.length === 0
+        value.predicates.length < 2
       ) {
-        throw new Error(
-          `Predicate "${value.kind}" requires a non-empty predicates array.`,
+        throw new ApiRequestError(
+          `Predicate "${value.kind}" requires at least two child predicates.`,
         );
       }
 
@@ -282,7 +306,7 @@ function parsePredicate(
     }
 
     default: {
-      throw new Error(
+      throw new ApiRequestError(
         `Unsupported predicate kind: ${value.kind}`,
       );
     }
@@ -297,7 +321,7 @@ function parseBuilderInput(
   value: unknown,
 ): SafeBalanceBuilderInput {
   if (!isRecord(value)) {
-    throw new Error(
+    throw new ApiRequestError(
       "Builder input must be a JSON object.",
     );
   }
@@ -320,7 +344,7 @@ function parseBuilderInput(
   );
 
   if (!isRecord(value.asset)) {
-    throw new Error(
+    throw new ApiRequestError(
       "The asset field must be an object.",
     );
   }
@@ -342,7 +366,7 @@ function parseBuilderInput(
     !Array.isArray(value.claimants) ||
     value.claimants.length === 0
   ) {
-    throw new Error(
+    throw new ApiRequestError(
       "At least one claimant is required.",
     );
   }
@@ -350,7 +374,7 @@ function parseBuilderInput(
   const claimants = value.claimants.map(
     (item, index) => {
       if (!isRecord(item)) {
-        throw new Error(
+        throw new ApiRequestError(
           `Invalid claimant at position ${index}.`,
         );
       }
@@ -369,7 +393,7 @@ function parseBuilderInput(
     value.fee !== undefined &&
     typeof value.fee !== "string"
   ) {
-    throw new Error(
+    throw new ApiRequestError(
       "Transaction fee must be a string.",
     );
   }
@@ -378,11 +402,12 @@ function parseBuilderInput(
     value.timeoutSeconds !== undefined &&
     (
       typeof value.timeoutSeconds !== "number" ||
-      !Number.isSafeInteger(value.timeoutSeconds)
+      !Number.isSafeInteger(value.timeoutSeconds) ||
+      value.timeoutSeconds < 0
     )
   ) {
-    throw new Error(
-      "timeoutSeconds must be a safe integer.",
+    throw new ApiRequestError(
+      "timeoutSeconds must be a non-negative safe integer.",
     );
   }
 
@@ -394,9 +419,7 @@ function parseBuilderInput(
 
     asset: {
       code: assetCode,
-      ...(issuer !== undefined
-        ? { issuer }
-        : {}),
+      ...(issuer !== undefined ? { issuer } : {}),
     },
 
     claimants,
@@ -422,7 +445,7 @@ async function handleInspector(
   const body = await readJsonBody(request);
 
   if (!isRecord(body)) {
-    throw new Error(
+    throw new ApiRequestError(
       "Inspector input must be a JSON object.",
     );
   }
@@ -522,15 +545,26 @@ async function handleBuilder(
 
   const input = parseBuilderInput(body);
 
-  const result = buildSafeClaimableBalance(input);
+  let result: ReturnType<typeof buildSafeClaimableBalance>;
 
-  const jsonReport = createJsonReport(
-    result.analysis,
-  );
+  try {
+    result = buildSafeClaimableBalance(input);
+  } catch (error: unknown) {
+    sendError(
+      response,
+      422,
+      error instanceof Error
+        ? error.message
+        : "The builder could not create this transaction.",
+      "BUILDER_VALIDATION_FAILED",
+    );
 
-  const markdownReport = createMarkdownReport(
-    result.analysis,
-  );
+    return;
+  }
+
+  const jsonReport = createJsonReport(result.analysis);
+
+  const markdownReport = createMarkdownReport(result.analysis);
 
   sendJson(response, 200, {
     success: true,
@@ -590,6 +624,19 @@ export function createClaimGuardApiServer(
     );
   }
 
+  // Separate read and write limits.
+  const readRateLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 120,
+    maxEntries: 5_000,
+  });
+
+  const writeRateLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 60,
+    maxEntries: 5_000,
+  });
+
   const server = createServer(
     async (
       request: IncomingMessage,
@@ -600,8 +647,11 @@ export function createClaimGuardApiServer(
           request.url ?? "/",
           "http://127.0.0.1",
         );
+        if (handleOpenApiRequest(request, response)) {
+  return;
+}
 
-        // Health endpoint
+        // Health endpoint is deliberately excluded from rate limiting.
         if (
           request.method === "GET" &&
           url.pathname === "/health"
@@ -615,7 +665,85 @@ export function createClaimGuardApiServer(
           return;
         }
 
+        // ---------------------------------------------------------------------
+        // API rate limiting
+        // ---------------------------------------------------------------------
+
+        if (url.pathname.startsWith("/api/")) {
+          // Do not trust X-Forwarded-For. This API binds to localhost.
+          const remoteAddress =
+            request.socket.remoteAddress ?? "unknown";
+
+          const clientAddress = remoteAddress.replace(
+            /^::ffff:/,
+            "",
+          );
+
+          const isWriteRequest = request.method !== "GET";
+
+          const limiter = isWriteRequest
+            ? writeRateLimiter
+            : readRateLimiter;
+
+          const rateLimit = limiter.check(
+            `${isWriteRequest ? "write" : "read"}:${clientAddress}`,
+          );
+
+          response.setHeader(
+            "X-RateLimit-Limit",
+            String(rateLimit.limit),
+          );
+
+          response.setHeader(
+            "X-RateLimit-Remaining",
+            String(rateLimit.remaining),
+          );
+
+          response.setHeader(
+            "X-RateLimit-Reset",
+            String(Math.ceil(rateLimit.resetAt / 1000)),
+          );
+
+          if (!rateLimit.allowed) {
+            response.setHeader(
+              "Retry-After",
+              String(rateLimit.retryAfterSeconds),
+            );
+
+            sendError(
+              response,
+              429,
+              "Too many requests. Please wait before trying again.",
+              "RATE_LIMIT_EXCEEDED",
+            );
+
+            return;
+          }
+        }
+
+        // All POST endpoints require JSON.
+        if (request.method === "POST") {
+          const contentType =
+            request.headers["content-type"] ?? "";
+
+          if (
+            !/^application\/json(?:\s*;|$)/i.test(contentType)
+          ) {
+            sendError(
+              response,
+              415,
+              "Requests must use Content-Type: application/json.",
+              "UNSUPPORTED_MEDIA_TYPE",
+            );
+
+            return;
+          }
+        }
+
+        // ---------------------------------------------------------------------
         // Transaction Inspector endpoint
+        // ---------------------------------------------------------------------
+
         if (
           request.method === "POST" &&
           url.pathname === "/api/inspector/analyze"
@@ -628,7 +756,10 @@ export function createClaimGuardApiServer(
           return;
         }
 
+        // ---------------------------------------------------------------------
         // Safe Balance Builder endpoint
+        // ---------------------------------------------------------------------
+
         if (
           request.method === "POST" &&
           url.pathname === "/api/builder/build"
@@ -641,7 +772,10 @@ export function createClaimGuardApiServer(
           return;
         }
 
+        // ---------------------------------------------------------------------
         // Live Stellar Horizon Preflight Checks
+        // ---------------------------------------------------------------------
+
         if (
           request.method === "POST" &&
           url.pathname === "/api/live-checks"
@@ -662,16 +796,28 @@ export function createClaimGuardApiServer(
           "NOT_FOUND",
         );
       } catch (error: unknown) {
-        const message =
-          error instanceof Error
-            ? error.message
-            : "An unexpected API error occurred.";
+        if (response.headersSent || response.destroyed) {
+          response.destroy();
+          return;
+        }
 
+        if (error instanceof ApiRequestError) {
+          sendError(
+            response,
+            error.statusCode,
+            error.message,
+            error.code,
+          );
+
+          return;
+        }
+
+        // Unexpected exceptions are server failures, not client mistakes.
         sendError(
           response,
-          400,
-          message,
-          "INVALID_REQUEST",
+          500,
+          "An internal API error occurred.",
+          "INTERNAL_SERVER_ERROR",
         );
       }
     },
@@ -680,7 +826,6 @@ export function createClaimGuardApiServer(
   return {
     server,
 
-    // Start the server
     start(): Promise<AddressInfo> {
       return new Promise<AddressInfo>(
         (resolve, reject) => {
@@ -718,7 +863,6 @@ export function createClaimGuardApiServer(
       );
     },
 
-    // Stop the server
     stop(): Promise<void> {
       return new Promise<void>(
         (resolve, reject) => {

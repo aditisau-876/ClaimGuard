@@ -221,6 +221,15 @@ function checkRecipientTrustline(
       claimant: recipient,
     });
   }
+  if (trustline.is_authorized === undefined) {
+  return unknownFinding(
+    `authorization status for ${operation.assetCode} trustline held by ${recipient}`,
+    new Error(
+      "Horizon did not include the is_authorized field for this trustline.",
+    ),
+    operation.operationIndex,
+  );
+}
 
   return undefined;
 }
@@ -232,7 +241,6 @@ function checkIssuerFlags(
   return {
     assetCode: operation.assetCode,
     assetIssuer: issuerAccount.account_id,
-    isAuthorized: true,
     authRequired: issuerAccount.flags.auth_required,
     authRevocable: issuerAccount.flags.auth_revocable,
     clawbackEnabled:

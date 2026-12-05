@@ -4,6 +4,8 @@ import "dotenv/config";
 export { createClaimGuardApiServer } from "./server.js";
 
 import { createClaimGuardApiServer } from "./server.js";
+export { claimGuardOpenApi } from "./openapi.js";
+export { handleOpenApiRequest } from "./openapi-http.js";
 
 async function main(): Promise<void> {
   const rawPort = process.env.CLAIMGUARD_API_PORT ?? "4330";

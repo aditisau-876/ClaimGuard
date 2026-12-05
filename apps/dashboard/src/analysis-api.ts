@@ -104,10 +104,13 @@ export interface LiveChecksResponse {
       }[];
     }[];
 
+    /**
+     * Issuer-level controls only.
+     * Recipient authorization is reported on account balances.
+     */
     assetChecks: {
       assetCode: string;
       assetIssuer: string;
-      isAuthorized: boolean;
       authRequired: boolean;
       authRevocable: boolean;
       clawbackEnabled: boolean;
