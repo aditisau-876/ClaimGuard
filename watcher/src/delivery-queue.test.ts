@@ -1,5 +1,12 @@
 
-import { mkdtemp, rm } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,6 +17,7 @@ import {
   it,
 } from "vitest";
 
+import { atomicWriteTextFile } from "./atomic-file.js";
 import { FileDeliveryQueue } from "./delivery-queue.js";
 
 import type { WatchAlert } from "./types.js";
@@ -238,5 +246,104 @@ describe("FileDeliveryQueue", () => {
     ).rejects.toThrow(
       "Delivery queue item not found: missing-id",
     );
+  });
+
+  it("preserves a corrupt queue file instead of replacing it", async () => {
+    const corruptPath = join(directory, "corrupt-queue.json");
+    const originalContents = "{ this is not valid JSON";
+
+    await writeFile(corruptPath, originalContents, "utf8");
+
+    const corruptQueue = new FileDeliveryQueue({
+      filePath: corruptPath,
+    });
+
+    await expect(corruptQueue.initialize()).rejects.toThrow();
+
+    await expect(
+      readFile(corruptPath, "utf8"),
+    ).resolves.toBe(originalContents);
+  });
+
+  it("rejects enqueue when the queue snapshot becomes unreadable", async () => {
+    await unlink(filePath);
+    await mkdir(filePath);
+
+    await expect(queue.enqueue({ alert })).rejects.toThrow();
+
+    // Restore a valid snapshot so the queue can be inspected safely.
+    await rm(filePath, { recursive: true, force: true });
+
+    await writeFile(
+      filePath,
+      JSON.stringify({ version: 1, items: [] }),
+      "utf8",
+    );
+
+    expect(await queue.getAll()).toEqual([]);
+  });
+
+  it("rolls back an in-memory enqueue when persistence fails", async () => {
+    let failWrites = false;
+
+    const failingQueue = new FileDeliveryQueue({
+      filePath: join(directory, "failing-enqueue.json"),
+      writeSnapshot: async (path, contents) => {
+        if (failWrites) {
+          throw new Error("Simulated persistence failure");
+        }
+
+        await atomicWriteTextFile(path, contents, {
+          createDirectory: true,
+        });
+      },
+    });
+
+    await failingQueue.initialize();
+
+    failWrites = true;
+
+    await expect(
+      failingQueue.enqueue({ alert }),
+    ).rejects.toThrow("Simulated persistence failure");
+
+    failWrites = false;
+
+    expect(await failingQueue.getAll()).toEqual([]);
+  });
+
+  it("does not persist a failed status update in memory", async () => {
+    let failWrites = false;
+
+    const failingQueue = new FileDeliveryQueue({
+      filePath: join(directory, "failing-update.json"),
+      writeSnapshot: async (path, contents) => {
+        if (failWrites) {
+          throw new Error("Simulated persistence failure");
+        }
+
+        await atomicWriteTextFile(path, contents, {
+          createDirectory: true,
+        });
+      },
+    });
+
+    await failingQueue.initialize();
+
+    const item = await failingQueue.enqueue({ alert });
+
+    failWrites = true;
+
+    await expect(
+      failingQueue.markDelivered(item.id),
+    ).rejects.toThrow("Simulated persistence failure");
+
+    failWrites = false;
+
+    const stored = await failingQueue.getAll();
+
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.id).toBe(item.id);
+    expect(stored[0]?.status).toBe("pending");
   });
 });

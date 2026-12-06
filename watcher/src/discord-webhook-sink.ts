@@ -1,4 +1,6 @@
+
 import { isIP } from "node:net";
+
 import type { AlertSink } from "./alert-dispatcher.js";
 import type { WatchAlert } from "./types.js";
 
@@ -15,7 +17,9 @@ function validateDiscordWebhookUrl(value: string): URL {
   try {
     url = new URL(value);
   } catch {
-    throw new Error("Discord webhook URL must be a valid absolute URL.");
+    throw new Error(
+      "Discord webhook URL must be a valid absolute URL.",
+    );
   }
 
   if (url.protocol !== "https:") {
@@ -23,15 +27,21 @@ function validateDiscordWebhookUrl(value: string): URL {
   }
 
   if (url.username || url.password) {
-    throw new Error("Discord webhook URL must not contain credentials.");
+    throw new Error(
+      "Discord webhook URL must not contain credentials.",
+    );
   }
 
   if (url.hash) {
-    throw new Error("Discord webhook URL must not contain a fragment.");
+    throw new Error(
+      "Discord webhook URL must not contain a fragment.",
+    );
   }
 
   if (url.search) {
-    throw new Error("Discord webhook URL must not contain query parameters.");
+    throw new Error(
+      "Discord webhook URL must not contain query parameters.",
+    );
   }
 
   const hostname = url.hostname.toLowerCase();
@@ -47,7 +57,9 @@ function validateDiscordWebhookUrl(value: string): URL {
 
   if (
     url.pathname.split("/").length !== 5 ||
-    !/^\/api\/webhooks\/\d+\/[A-Za-z0-9._-]+$/.test(url.pathname)
+    !/^\/api\/webhooks\/\d+\/[A-Za-z0-9._-]+$/.test(
+      url.pathname,
+    )
   ) {
     throw new Error(
       "Discord webhook URL must have the format /api/webhooks/{id}/{token}.",
@@ -55,7 +67,9 @@ function validateDiscordWebhookUrl(value: string): URL {
   }
 
   if (isIP(hostname) !== 0) {
-    throw new Error("Discord webhook URL must use a Discord hostname.");
+    throw new Error(
+      "Discord webhook URL must use a Discord hostname.",
+    );
   }
 
   return url;
@@ -98,7 +112,9 @@ export class DiscordWebhookAlertSink implements AlertSink {
 
   constructor(options: DiscordWebhookSinkOptions) {
     if (options.id.trim().length === 0) {
-      throw new Error("Discord webhook sink id must not be empty.");
+      throw new Error(
+        "Discord webhook sink id must not be empty.",
+      );
     }
 
     const timeoutMs = options.timeoutMs ?? 10_000;
@@ -132,6 +148,7 @@ export class DiscordWebhookAlertSink implements AlertSink {
     try {
       const response = await this.fetcher(this.url, {
         method: "POST",
+        redirect: "error",
         headers: {
           "content-type": "application/json",
           "user-agent": "ClaimGuard-Discord-Webhook/1.0",

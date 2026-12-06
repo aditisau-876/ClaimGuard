@@ -1,12 +1,10 @@
 
 import { randomUUID } from "node:crypto";
-import {
-  mkdir,
-  readFile,
-  rename,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
+
+import { atomicWriteTextFile } from "./atomic-file.js";
+import { withExclusiveFileLock } from "./file-lock.js";
 
 import type {
   DeliveryQueueItem,
@@ -14,6 +12,7 @@ import type {
   DeliveryQueueStats,
   EnqueueDeliveryInput,
   DeliveryQueueOptions,
+  DeliveryQueueSnapshotWriter,
 } from "./delivery-queue-types.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -65,9 +64,18 @@ function cloneItem(item: DeliveryQueueItem): DeliveryQueueItem {
   };
 }
 
+function cloneSnapshot(
+  snapshot: DeliveryQueueSnapshot,
+): DeliveryQueueSnapshot {
+  return {
+    version: 1,
+    items: snapshot.items.map(cloneItem),
+  };
+}
+
 export class FileDeliveryQueue {
   private readonly filePath: string;
-  private readonly temporaryPath: string;
+  private readonly writeSnapshot: DeliveryQueueSnapshotWriter;
 
   private snapshot: DeliveryQueueSnapshot = {
     version: 1,
@@ -83,7 +91,14 @@ export class FileDeliveryQueue {
     }
 
     this.filePath = options.filePath;
-    this.temporaryPath = `${options.filePath}.tmp`;
+
+    this.writeSnapshot =
+      options.writeSnapshot ??
+      (async (filePath, contents) => {
+        await atomicWriteTextFile(filePath, contents, {
+          createDirectory: true,
+        });
+      });
   }
 
   async initialize(): Promise<void> {
@@ -99,10 +114,13 @@ export class FileDeliveryQueue {
         const parsed: unknown = JSON.parse(contents);
 
         if (!isQueueSnapshot(parsed)) {
-          throw new Error("Delivery queue file has an invalid format.");
+          throw new Error(
+            "Delivery queue file has an invalid format. " +
+              "The existing file was preserved.",
+          );
         }
 
-        this.snapshot = parsed;
+        this.snapshot = cloneSnapshot(parsed);
       } catch (error: unknown) {
         if (isRecord(error) && error.code === "ENOENT") {
           this.snapshot = { version: 1, items: [] };
@@ -131,7 +149,7 @@ export class FileDeliveryQueue {
 
       const item: DeliveryQueueItem = {
         id: randomUUID(),
-        alert: input.alert,
+        alert: { ...input.alert },
         status: "pending",
         attempts: 0,
         createdAt: now.toISOString(),
@@ -142,10 +160,10 @@ export class FileDeliveryQueue {
         lastError: null,
       };
 
-      this.snapshot.items.push(item);
-      await this.persist();
-
-      return cloneItem(item);
+      return this.commit(() => {
+        this.snapshot.items.push(item);
+        return cloneItem(item);
+      });
     });
   }
 
@@ -246,11 +264,6 @@ export class FileDeliveryQueue {
     }));
   }
 
-  /**
-   * Manually requeue a dead-letter item.
-   *
-   * Attempts are reset so the item receives a fresh retry allowance.
-   */
   async requeueDead(id: string): Promise<DeliveryQueueItem> {
     return this.withLock(async () => {
       this.ensureInitialized();
@@ -270,9 +283,7 @@ export class FileDeliveryQueue {
       }
 
       if (current.status !== "dead") {
-        throw new Error(
-          `Delivery queue item is not dead: ${id}`,
-        );
+        throw new Error(`Delivery queue item is not dead: ${id}`);
       }
 
       const now = new Date();
@@ -286,10 +297,10 @@ export class FileDeliveryQueue {
         lastError: null,
       };
 
-      this.snapshot.items[index] = updated;
-      await this.persist();
-
-      return cloneItem(updated);
+      return this.commit(() => {
+        this.snapshot.items[index] = updated;
+        return cloneItem(updated);
+      });
     });
   }
 
@@ -314,9 +325,23 @@ export class FileDeliveryQueue {
         throw new Error(`Delivery queue item not found: ${id}`);
       }
 
-      this.snapshot.items[index] = update(current);
-      await this.persist();
+      await this.commit(() => {
+        this.snapshot.items[index] = update(current);
+      });
     });
+  }
+
+  private async commit<T>(change: () => T): Promise<T> {
+    const previous = cloneSnapshot(this.snapshot);
+
+    try {
+      const result = change();
+      await this.persist();
+      return result;
+    } catch (error: unknown) {
+      this.snapshot = previous;
+      throw error;
+    }
   }
 
   private ensureInitialized(): void {
@@ -325,14 +350,48 @@ export class FileDeliveryQueue {
     }
   }
 
-  private async persist(): Promise<void> {
-    await writeFile(
-      this.temporaryPath,
-      JSON.stringify(this.snapshot, null, 2),
-      "utf8",
-    );
+  private async refresh(): Promise<void> {
+    let contents: string;
 
-    await rename(this.temporaryPath, this.filePath);
+    try {
+      contents = await readFile(this.filePath, "utf8");
+    } catch (error: unknown) {
+      if (isRecord(error) && error.code === "ENOENT") {
+        throw new Error(
+          "Delivery queue file disappeared after initialization. " +
+            "The queue was not reset.",
+        );
+      }
+
+      throw error;
+    }
+
+    let parsed: unknown;
+
+    try {
+      parsed = JSON.parse(contents);
+    } catch {
+      throw new Error(
+        "Delivery queue file contains invalid JSON. " +
+          "The existing file was preserved.",
+      );
+    }
+
+    if (!isQueueSnapshot(parsed)) {
+      throw new Error(
+        "Delivery queue file has an invalid format. " +
+          "The existing file was preserved.",
+      );
+    }
+
+    this.snapshot = cloneSnapshot(parsed);
+  }
+
+  private async persist(): Promise<void> {
+    await this.writeSnapshot(
+      this.filePath,
+      JSON.stringify(this.snapshot, null, 2),
+    );
   }
 
   private async withLock<T>(work: () => Promise<T>): Promise<T> {
@@ -347,7 +406,16 @@ export class FileDeliveryQueue {
     await previous;
 
     try {
-      return await work();
+      return await withExclusiveFileLock(
+        this.filePath,
+        async () => {
+          if (this.initialized) {
+            await this.refresh();
+          }
+
+          return work();
+        },
+      );
     } finally {
       release();
     }

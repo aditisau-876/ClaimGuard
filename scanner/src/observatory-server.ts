@@ -1,3 +1,4 @@
+import "dotenv/config";
 
 import * as path from "node:path";
 
@@ -17,9 +18,11 @@ import {
   createObservatoryHttpServer,
 } from "./observatory-http-server.js";
 
-const port = Number(
-  process.env.CLAIMGUARD_API_PORT ?? "4318",
-);
+import {
+  parseObservatoryPort,
+} from "./observatory-config.js";
+
+const port = parseObservatoryPort(process.env);
 
 const dataDirectory = path.resolve(
   process.env.CLAIMGUARD_DATA_DIR ?? "data",
@@ -85,10 +88,10 @@ async function shutdown(signal: string): Promise<void> {
   }
 }
 
-process.on("SIGINT", () => {
+process.once("SIGINT", () => {
   void shutdown("SIGINT");
 });
 
-process.on("SIGTERM", () => {
+process.once("SIGTERM", () => {
   void shutdown("SIGTERM");
 });

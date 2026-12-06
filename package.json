@@ -10,8 +10,12 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "pnpm --filter @claimguard/web dev",
+    "dev": "pnpm --filter @claimguard/dashboard dev",
     "dev:dashboard": "pnpm --filter @claimguard/dashboard dev",
+    "dev:api": "pnpm --filter @claimguard/api dev",
+    "start:api": "pnpm --filter @claimguard/api start",
+    "dev:observatory": "pnpm --filter @claimguard/scanner exec tsx src/observatory-server.ts",
+    "dev:watcher": "pnpm --filter @claimguard/watcher operator",
     "build": "pnpm -r --if-present run build",
     "test": "pnpm -r --if-present run test",
     "test:watch": "pnpm -r --if-present run test:watch",

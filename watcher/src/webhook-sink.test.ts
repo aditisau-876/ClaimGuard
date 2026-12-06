@@ -40,6 +40,7 @@ describe("WebhookAlertSink", () => {
 
     expect(requestUrl).toBeInstanceOf(URL);
     expect(requestOptions?.method).toBe("POST");
+    expect(requestOptions?.redirect).toBe("error");
     expect(requestOptions?.headers).toMatchObject({
       "content-type": "application/json",
       "user-agent": "ClaimGuard-Webhook/1.0",

@@ -24,8 +24,20 @@ export interface EnqueueDeliveryInput {
   nextAttemptAt?: Date;
 }
 
+/**
+ * Writes a serialized queue snapshot to its persistent destination.
+ *
+ * This is injectable so persistence failures can be tested without
+ * corrupting or replacing the actual queue file.
+ */
+export type DeliveryQueueSnapshotWriter = (
+  filePath: string,
+  contents: string,
+) => Promise<void>;
+
 export interface DeliveryQueueOptions {
   filePath: string;
+  writeSnapshot?: DeliveryQueueSnapshotWriter;
 }
 
 export interface DeliveryQueueStats {

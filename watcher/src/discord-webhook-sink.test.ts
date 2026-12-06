@@ -47,6 +47,7 @@ describe("DiscordWebhookAlertSink", () => {
 
     expect(url).toBeInstanceOf(URL);
     expect(options?.method).toBe("POST");
+    expect(options?.redirect).toBe("error");
 
     expect(options?.headers).toMatchObject({
       "content-type": "application/json",

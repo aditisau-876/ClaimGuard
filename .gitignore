@@ -1,3 +1,4 @@
+
 # Dependencies
 node_modules/
 .pnpm-store/
@@ -32,10 +33,18 @@ desktop.ini
 # Temporary files
 tmp/
 temp/
+*.tmp
 
 # Scanner checkpoints and local scan data
 scanner/checkpoints/
 scanner/local-data/
+scanner/data/
+scanner/*.jsonl
+scanner/*.checkpoint.json
+scanner/*.results.jsonl
+
+# Watcher runtime state
+watcher/data/*.json
 
 # Local databases
 *.db

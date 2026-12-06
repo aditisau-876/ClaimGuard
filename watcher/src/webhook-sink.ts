@@ -1,5 +1,7 @@
+
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
+
 import type { AlertSink } from "./alert-dispatcher.js";
 import type { WatchAlert } from "./types.js";
 
@@ -77,13 +79,17 @@ export class WebhookAlertSink implements AlertSink {
     }
 
     if (options.secret.length < 32) {
-      throw new Error("Webhook secret must contain at least 32 characters.");
+      throw new Error(
+        "Webhook secret must contain at least 32 characters.",
+      );
     }
 
     const timeoutMs = options.timeoutMs ?? 10_000;
 
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
-      throw new Error("Webhook timeoutMs must be a positive safe integer.");
+      throw new Error(
+        "Webhook timeoutMs must be a positive safe integer.",
+      );
     }
 
     this.id = options.id;
@@ -103,9 +109,14 @@ export class WebhookAlertSink implements AlertSink {
 
     const body = JSON.stringify(payload);
     const timestamp = Math.floor(Date.now() / 1000).toString();
-    const signature = createSignature(this.secret, timestamp, body);
+    const signature = createSignature(
+      this.secret,
+      timestamp,
+      body,
+    );
 
     const controller = new AbortController();
+
     const timeout = setTimeout(() => {
       controller.abort();
     }, this.timeoutMs);
@@ -113,6 +124,7 @@ export class WebhookAlertSink implements AlertSink {
     try {
       const response = await this.fetcher(this.url, {
         method: "POST",
+        redirect: "error",
         headers: {
           "content-type": "application/json",
           "user-agent": "ClaimGuard-Webhook/1.0",
