@@ -1,5 +1,6 @@
 
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 
 import {
   createEmptyStatistics,
@@ -9,6 +10,8 @@ import {
 
 import { HorizonSource } from "./horizon-source.js";
 import { evaluateHorizonBalance } from "./core-risk-evaluator.js";
+
+import { withScannerRunLock } from "./scan-lock.js";
 
 import type {
   CheckpointStore,
@@ -77,7 +80,10 @@ function validateOptions(options: ScanOptions) {
     );
   }
 
-  if (!Number.isFinite(requestDelayMs) || requestDelayMs < 0) {
+  if (
+    !Number.isFinite(requestDelayMs) ||
+    requestDelayMs < 0
+  ) {
     throw new Error(
       "requestDelayMs must be a non-negative number.",
     );
@@ -123,10 +129,33 @@ export async function runClaimableBalanceScan(
   evaluate: RiskEvaluator = evaluateHorizonBalance,
   dependencies: ScannerDependencies = {},
 ): Promise<ScanResult> {
-  if (!options.checkpointPath.trim()) {
+  if (
+    typeof options.checkpointPath !== "string" ||
+    !options.checkpointPath.trim()
+  ) {
     throw new Error("A checkpointPath is required.");
   }
 
+  const resolvedCheckpointPath = path.resolve(
+    options.checkpointPath,
+  );
+
+  return withScannerRunLock(
+    resolvedCheckpointPath,
+    () =>
+      runClaimableBalanceScanUnlocked(
+        options,
+        evaluate,
+        dependencies,
+      ),
+  );
+}
+
+async function runClaimableBalanceScanUnlocked(
+  options: ScanOptions,
+  evaluate: RiskEvaluator,
+  dependencies: ScannerDependencies,
+): Promise<ScanResult> {
   const config = validateOptions(options);
   const scanId = options.scanId ?? randomUUID();
 
@@ -163,26 +192,11 @@ export async function runClaimableBalanceScan(
   let completed = false;
   let stoppedBecauseOfLimit = false;
 
-  while (true) {
-    if (
-      options.maxRecords !== undefined &&
-      scannedThisRun >= options.maxRecords
-    ) {
-      stoppedBecauseOfLimit = true;
-      break;
-    }
+  // True whenever successful work has not yet been persisted.
+  let hasUnsavedProgress = false;
 
-    const page = await source.getClaimableBalances(
-      checkpoint.lastPagingToken,
-      config.pageLimit,
-    );
-
-    if (page.records.length === 0) {
-      completed = true;
-      break;
-    }
-
-    for (const balance of page.records) {
+  try {
+    while (true) {
       if (
         options.maxRecords !== undefined &&
         scannedThisRun >= options.maxRecords
@@ -191,67 +205,115 @@ export async function runClaimableBalanceScan(
         break;
       }
 
-      if (!balance.paging_token) {
-        throw new Error(
-          `Horizon record ${balance.id} is missing its paging token; scan cannot safely resume.`,
-        );
+      const page = await source.getClaimableBalances(
+        checkpoint.lastPagingToken,
+        config.pageLimit,
+      );
+
+      if (page.records.length === 0) {
+        completed = true;
+        break;
       }
 
-      const findings = await evaluate(balance);
+      for (const balance of page.records) {
+        if (
+          options.maxRecords !== undefined &&
+          scannedThisRun >= options.maxRecords
+        ) {
+          stoppedBecauseOfLimit = true;
+          break;
+        }
 
-      const result: ScannedBalance = {
-        balanceId: balance.id,
-        asset: balance.asset,
-        amount: balance.amount,
-        findings,
-      };
+        if (!balance.paging_token) {
+          throw new Error(
+            `Horizon record ${balance.id} is missing its paging token; scan cannot safely resume.`,
+          );
+        }
 
-      if (dependencies.resultStore) {
-        await dependencies.resultStore.append({
-          scanId,
-          scannedAt: new Date().toISOString(),
-          ...result,
+        const findings = await evaluate(balance);
+
+        const result: ScannedBalance = {
+          balanceId: balance.id,
+          asset: balance.asset,
+          amount: balance.amount,
+          findings,
+        };
+
+        // Persist the result before advancing the checkpoint.
+        if (dependencies.resultStore) {
+          await dependencies.resultStore.append({
+            scanId,
+            scannedAt: new Date().toISOString(),
+            ...result,
+          });
+        }
+
+        addBalanceResult(checkpoint.statistics, result);
+
+        scannedThisRun += 1;
+        checkpoint.scannedCount += 1;
+        checkpoint.lastPagingToken = balance.paging_token;
+        checkpoint.updatedAt = new Date().toISOString();
+
+        // This record is now successfully processed but may not
+        // yet be represented in the durable checkpoint.
+        hasUnsavedProgress = true;
+      }
+
+      pagesSinceCheckpoint += 1;
+
+      if (
+        pagesSinceCheckpoint >= config.checkpointEveryPages
+      ) {
+        await checkpointStore.save(checkpoint);
+
+        hasUnsavedProgress = false;
+        pagesSinceCheckpoint = 0;
+      }
+
+      if (stoppedBecauseOfLimit) {
+        break;
+      }
+
+      if (
+        page.records.length < config.pageLimit ||
+        !page.nextUrl
+      ) {
+        completed = true;
+        break;
+      }
+
+      if (config.requestDelayMs > 0) {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, config.requestDelayMs);
         });
       }
-
-      addBalanceResult(checkpoint.statistics, result);
-
-      scannedThisRun += 1;
-      checkpoint.scannedCount += 1;
-      checkpoint.lastPagingToken = balance.paging_token;
     }
 
     checkpoint.updatedAt = new Date().toISOString();
-    pagesSinceCheckpoint += 1;
 
-    if (
-      pagesSinceCheckpoint >= config.checkpointEveryPages
-    ) {
+    await checkpointStore.save(checkpoint);
+    hasUnsavedProgress = false;
+  } catch (originalError) {
+    if (!hasUnsavedProgress) {
+      throw originalError;
+    }
+
+    checkpoint.updatedAt = new Date().toISOString();
+
+    try {
       await checkpointStore.save(checkpoint);
-      pagesSinceCheckpoint = 0;
+      hasUnsavedProgress = false;
+    } catch (recoveryError) {
+      throw new AggregateError(
+        [originalError, recoveryError],
+        "The scan failed and saving partial checkpoint progress also failed.",
+        { cause: originalError },
+      );
     }
 
-    if (stoppedBecauseOfLimit) {
-      break;
-    }
-
-    if (
-      page.records.length < config.pageLimit ||
-      !page.nextUrl
-    ) {
-      completed = true;
-      break;
-    }
-
-    if (config.requestDelayMs > 0) {
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, config.requestDelayMs);
-      });
-    }
+    throw originalError;
   }
-
-  checkpoint.updatedAt = new Date().toISOString();
-  await checkpointStore.save(checkpoint);
 
   return {
     scanId,

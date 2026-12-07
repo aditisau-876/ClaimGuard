@@ -1,17 +1,9 @@
 
 import { randomUUID } from "node:crypto";
 
-import {
-  createEmptyStatistics,
-} from "./checkpoint-store.js";
-
-import {
-  runClaimableBalanceScan,
-} from "./scanner.js";
-
-import {
-  FileScanResultStore,
-} from "./result-store.js";
+import { createEmptyStatistics } from "./checkpoint-store.js";
+import { runClaimableBalanceScan } from "./scanner.js";
+import { FileScanResultStore } from "./result-store.js";
 
 import {
   createEmptyObservatorySnapshot,
@@ -26,13 +18,8 @@ import type {
   StartObservatoryScanOptions,
 } from "./observatory-types.js";
 
-import type {
-  RiskStatistics,
-} from "./types.js";
-
-import type {
-  ScannerDependencies,
-} from "./scanner.js";
+import type { RiskStatistics } from "./types.js";
+import type { ScannerDependencies } from "./scanner.js";
 
 import type {
   ScanResultQuery,
@@ -46,6 +33,12 @@ function cloneStatistics(
   statistics: RiskStatistics,
 ): RiskStatistics {
   return { ...statistics };
+}
+
+function cloneSnapshot(
+  snapshot: ObservatorySnapshot,
+): ObservatorySnapshot {
+  return structuredClone(snapshot);
 }
 
 function getErrorMessage(error: unknown): string {
@@ -63,10 +56,13 @@ function createOverview(
     status: snapshot.status,
     lastStartedAt: snapshot.lastStartedAt,
     lastCompletedAt: snapshot.lastCompletedAt,
-    latestScan: snapshot.latestScan,
-    statistics:
+    latestScan: snapshot.latestScan
+      ? structuredClone(snapshot.latestScan)
+      : null,
+    statistics: cloneStatistics(
       snapshot.latestScan?.statistics ??
-      createEmptyStatistics(),
+        createEmptyStatistics(),
+    ),
     historyCount: snapshot.history.length,
     updatedAt: snapshot.updatedAt,
   };
@@ -84,10 +80,11 @@ export class ObservatoryService {
   }
 
   async getSnapshot(): Promise<ObservatorySnapshot> {
-    return (
+    const snapshot =
       (await this.store.load()) ??
-      createEmptyObservatorySnapshot()
-    );
+      createEmptyObservatorySnapshot();
+
+    return cloneSnapshot(snapshot);
   }
 
   async getOverview(): Promise<ObservatoryOverview> {
@@ -96,7 +93,8 @@ export class ObservatoryService {
 
   async getHistory(): Promise<ObservatoryScanRecord[]> {
     const snapshot = await this.getSnapshot();
-    return snapshot.history;
+
+    return structuredClone(snapshot.history);
   }
 
   async getResults(
@@ -106,7 +104,9 @@ export class ObservatoryService {
       return [];
     }
 
-    return this.resultStore.list(query);
+    const results = await this.resultStore.list(query);
+
+    return structuredClone(results);
   }
 
   async startScan(
@@ -120,136 +120,149 @@ export class ObservatoryService {
 
     if (
       options.historyLimit !== undefined &&
-      (!Number.isInteger(options.historyLimit) ||
+      (!Number.isSafeInteger(options.historyLimit) ||
         options.historyLimit < 1)
     ) {
       throw new Error(
-        "historyLimit must be a positive integer.",
+        "historyLimit must be a positive safe integer.",
       );
     }
 
     this.scanInProgress = true;
 
-    const historyLimit =
-      options.historyLimit ?? DEFAULT_HISTORY_LIMIT;
-
-    const startedAt = new Date().toISOString();
-
-    const initialSnapshot =
-      (await this.store.load()) ??
-      createEmptyObservatorySnapshot();
-
-    const runningRecord: ObservatoryScanRecord = {
-      id: randomUUID(),
-      status: "running",
-      startedAt,
-      finishedAt: null,
-      scannedThisRun: 0,
-      completed: false,
-      stoppedBecauseOfLimit: false,
-      statistics: cloneStatistics(
-        initialSnapshot.latestScan?.statistics ??
-          createEmptyStatistics(),
-      ),
-    };
-
-    const runningSnapshot: ObservatorySnapshot = {
-      ...initialSnapshot,
-      status: "running",
-      lastStartedAt: startedAt,
-      latestScan: runningRecord,
-      updatedAt: startedAt,
-    };
-
     try {
-      await this.store.save(runningSnapshot);
+      const historyLimit =
+        options.historyLimit ?? DEFAULT_HISTORY_LIMIT;
 
-      // Reuse one result store for all scans handled by this service.
-      // Inject a FileScanResultStore in ScannerDependencies to use a
-      // stable file path across application restarts.
-      this.resultStore ??= new FileScanResultStore(
-        `${options.checkpointPath}.results.jsonl`,
-      );
+      const startedAt = new Date().toISOString();
 
-      const dependencies: ScannerDependencies = {
-        ...this.scannerDependencies,
-        resultStore: this.resultStore,
-      };
+      // Loading is inside the outer try/finally.
+      // A failed load must never leave the service locked.
+      const initialSnapshot =
+        (await this.store.load()) ??
+        createEmptyObservatorySnapshot();
 
-      const result = await runClaimableBalanceScan(
-        {
-          ...options,
-          scanId: runningRecord.id,
-        },
-        undefined,
-        dependencies,
-      );
-
-      const finishedAt = new Date().toISOString();
-
-      const completedRecord: ObservatoryScanRecord = {
-        ...runningRecord,
-        status: "completed",
-        finishedAt,
-        scannedThisRun: result.scannedThisRun,
-        completed: result.completed,
-        stoppedBecauseOfLimit:
-          result.stoppedBecauseOfLimit,
+      const runningRecord: ObservatoryScanRecord = {
+        id: randomUUID(),
+        status: "running",
+        startedAt,
+        finishedAt: null,
+        scannedThisRun: 0,
+        completed: false,
+        stoppedBecauseOfLimit: false,
         statistics: cloneStatistics(
-          result.checkpoint.statistics,
+          initialSnapshot.latestScan?.statistics ??
+            createEmptyStatistics(),
         ),
       };
 
-      const latestSnapshot: ObservatorySnapshot = {
-        ...runningSnapshot,
-        status: "completed",
-        lastCompletedAt: finishedAt,
-        latestScan: completedRecord,
-        history: limitObservatoryHistory(
-          [
-            completedRecord,
-            ...initialSnapshot.history.filter(
-              (item) => item.id !== completedRecord.id,
-            ),
-          ],
-          historyLimit,
-        ),
-        updatedAt: finishedAt,
+      const runningSnapshot: ObservatorySnapshot = {
+        ...initialSnapshot,
+        status: "running",
+        lastStartedAt: startedAt,
+        latestScan: runningRecord,
+        updatedAt: startedAt,
       };
 
-      await this.store.save(latestSnapshot);
+      try {
+        await this.store.save(runningSnapshot);
 
-      return completedRecord;
-    } catch (error: unknown) {
-      const finishedAt = new Date().toISOString();
+        // Reuse one result store for every scan handled by this service.
+        // Inject a FileScanResultStore to use a stable path across restarts.
+        this.resultStore ??= new FileScanResultStore(
+          `${options.checkpointPath}.results.jsonl`,
+        );
 
-      const failedRecord: ObservatoryScanRecord = {
-        ...runningRecord,
-        status: "failed",
-        finishedAt,
-        error: getErrorMessage(error),
-      };
+        const dependencies: ScannerDependencies = {
+          ...this.scannerDependencies,
+          resultStore: this.resultStore,
+        };
 
-      const failedSnapshot: ObservatorySnapshot = {
-        ...runningSnapshot,
-        status: "failed",
-        latestScan: failedRecord,
-        history: limitObservatoryHistory(
-          [
-            failedRecord,
-            ...initialSnapshot.history.filter(
-              (item) => item.id !== failedRecord.id,
-            ),
-          ],
-          historyLimit,
-        ),
-        updatedAt: finishedAt,
-      };
+        const result = await runClaimableBalanceScan(
+          {
+            ...options,
+            scanId: runningRecord.id,
+          },
+          undefined,
+          dependencies,
+        );
 
-      await this.store.save(failedSnapshot);
+        const finishedAt = new Date().toISOString();
 
-      throw error;
+        const completedRecord: ObservatoryScanRecord = {
+          ...runningRecord,
+          status: "completed",
+          finishedAt,
+          scannedThisRun: result.scannedThisRun,
+          completed: result.completed,
+          stoppedBecauseOfLimit:
+            result.stoppedBecauseOfLimit,
+          statistics: cloneStatistics(
+            result.checkpoint.statistics,
+          ),
+        };
+
+        const completedSnapshot: ObservatorySnapshot = {
+          ...runningSnapshot,
+          status: "completed",
+          lastCompletedAt: finishedAt,
+          latestScan: completedRecord,
+          history: limitObservatoryHistory(
+            [
+              completedRecord,
+              ...initialSnapshot.history.filter(
+                (item) => item.id !== completedRecord.id,
+              ),
+            ],
+            historyLimit,
+          ),
+          updatedAt: finishedAt,
+        };
+
+        await this.store.save(completedSnapshot);
+
+        return structuredClone(completedRecord);
+      } catch (scanError: unknown) {
+        const finishedAt = new Date().toISOString();
+
+        const failedRecord: ObservatoryScanRecord = {
+          ...runningRecord,
+          status: "failed",
+          finishedAt,
+          error: getErrorMessage(scanError),
+        };
+
+        const failedSnapshot: ObservatorySnapshot = {
+          ...runningSnapshot,
+          status: "failed",
+          latestScan: failedRecord,
+          history: limitObservatoryHistory(
+            [
+              failedRecord,
+              ...initialSnapshot.history.filter(
+                (item) => item.id !== failedRecord.id,
+              ),
+            ],
+            historyLimit,
+          ),
+          updatedAt: finishedAt,
+        };
+
+        try {
+          await this.store.save(failedSnapshot);
+        } catch (persistenceError: unknown) {
+          throw new AggregateError(
+            [scanError, persistenceError],
+            "The Observatory scan failed and its failure state could not be saved.",
+            { cause: scanError },
+          );
+        }
+
+        throw scanError;
+      }
     } finally {
+      // Always release the in-memory service lock.
+      // This includes failures while loading or saving snapshots.
       this.scanInProgress = false;
     }
   }

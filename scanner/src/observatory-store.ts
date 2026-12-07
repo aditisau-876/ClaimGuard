@@ -3,6 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import * as path from "node:path";
 
 import { atomicWriteTextFile } from "./atomic-file.js";
+import { withScannerFileLock } from "./file-lock.js";
 
 import type {
   ObservatoryScanRecord,
@@ -20,10 +21,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   );
 }
 
-function isNonNegativeNumber(value: unknown): value is number {
+function isNonNegativeInteger(value: unknown): value is number {
   return (
     typeof value === "number" &&
-    Number.isFinite(value) &&
+    Number.isSafeInteger(value) &&
     value >= 0
   );
 }
@@ -31,6 +32,7 @@ function isNonNegativeNumber(value: unknown): value is number {
 function isValidDateString(value: unknown): value is string {
   return (
     typeof value === "string" &&
+    value.trim().length > 0 &&
     Number.isFinite(Date.parse(value))
   );
 }
@@ -40,7 +42,7 @@ function isValidStatistics(value: unknown): boolean {
     return false;
   }
 
-  return [
+  const keys = [
     "scanned",
     "critical",
     "high",
@@ -48,7 +50,13 @@ function isValidStatistics(value: unknown): boolean {
     "low",
     "info",
     "balancesWithFindings",
-  ].every((key) => isNonNegativeNumber(value[key]));
+  ];
+
+  return (
+    keys.every((key) => isNonNegativeInteger(value[key])) &&
+    (value.balancesWithFindings as number) <=
+      (value.scanned as number)
+  );
 }
 
 function isValidScanRecord(
@@ -60,24 +68,40 @@ function isValidScanRecord(
 
   const validStatuses = ["running", "completed", "failed"];
 
-  return (
-    typeof value.id === "string" &&
-    value.id.length > 0 &&
-    validStatuses.includes(String(value.status)) &&
-    isValidDateString(value.startedAt) &&
-    (
+  if (
+    typeof value.id !== "string" ||
+    value.id.trim().length === 0 ||
+    !validStatuses.includes(String(value.status)) ||
+    !isValidDateString(value.startedAt) ||
+    !(
       isValidDateString(value.finishedAt) ||
       value.finishedAt === null
-    ) &&
-    isNonNegativeNumber(value.scannedThisRun) &&
-    typeof value.completed === "boolean" &&
-    typeof value.stoppedBecauseOfLimit === "boolean" &&
-    isValidStatistics(value.statistics) &&
-    (
+    ) ||
+    !isNonNegativeInteger(value.scannedThisRun) ||
+    typeof value.completed !== "boolean" ||
+    typeof value.stoppedBecauseOfLimit !== "boolean" ||
+    !isValidStatistics(value.statistics) ||
+    !(
       value.error === undefined ||
       typeof value.error === "string"
     )
-  );
+  ) {
+    return false;
+  }
+
+  if (value.status === "running" && value.finishedAt !== null) {
+    return false;
+  }
+
+  if (value.status !== "running" && value.finishedAt === null) {
+    return false;
+  }
+
+  if (value.status === "failed" && typeof value.error !== "string") {
+    return false;
+  }
+
+  return true;
 }
 
 function isValidSnapshot(
@@ -119,7 +143,63 @@ function isValidSnapshot(
     return false;
   }
 
-  return value.history.every(isValidScanRecord);
+  if (!value.history.every(isValidScanRecord)) {
+    return false;
+  }
+
+  if (
+    value.status === "idle" &&
+    value.latestScan !== null
+  ) {
+    return false;
+  }
+
+  if (
+    value.status === "running" &&
+    value.latestScan?.status !== "running"
+  ) {
+    return false;
+  }
+
+  if (
+    (value.status === "completed" || value.status === "failed") &&
+    value.latestScan?.status !== value.status
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function cloneScanRecord(
+  record: ObservatoryScanRecord,
+): ObservatoryScanRecord {
+  return {
+    ...record,
+    statistics: { ...record.statistics },
+  };
+}
+
+function cloneSnapshot(
+  snapshot: ObservatorySnapshot,
+): ObservatorySnapshot {
+  return {
+    ...snapshot,
+    latestScan:
+      snapshot.latestScan === null
+        ? null
+        : cloneScanRecord(snapshot.latestScan),
+    history: snapshot.history.map(cloneScanRecord),
+  };
+}
+
+function isNotFoundError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "ENOENT"
+  );
 }
 
 export function createEmptyObservatorySnapshot(): ObservatorySnapshot {
@@ -135,49 +215,59 @@ export function createEmptyObservatorySnapshot(): ObservatorySnapshot {
 }
 
 export class FileObservatoryStore implements ObservatoryStore {
-  constructor(private readonly filePath: string) {
-    if (filePath.trim().length === 0) {
+  private readonly filePath: string;
+
+  constructor(filePath: string) {
+    if (
+      typeof filePath !== "string" ||
+      filePath.trim().length === 0
+    ) {
       throw new Error(
         "Observatory snapshot file path must not be empty.",
       );
     }
+
+    this.filePath = path.resolve(filePath);
   }
 
   async load(): Promise<ObservatorySnapshot | null> {
-    let content: string;
+    await mkdir(path.dirname(this.filePath), {
+      recursive: true,
+    });
 
-    try {
-      content = await readFile(this.filePath, "utf8");
-    } catch (error: unknown) {
-      if (
-        isRecord(error) &&
-        error.code === "ENOENT"
-      ) {
-        return null;
+    return withScannerFileLock(this.filePath, async () => {
+      let content: string;
+
+      try {
+        content = await readFile(this.filePath, "utf8");
+      } catch (error: unknown) {
+        if (isNotFoundError(error)) {
+          return null;
+        }
+
+        throw error;
       }
 
-      throw error;
-    }
+      let parsed: unknown;
 
-    let parsed: unknown;
+      try {
+        parsed = JSON.parse(content);
+      } catch {
+        throw new Error(
+          "Observatory snapshot contains invalid JSON. " +
+            "The existing file was preserved.",
+        );
+      }
 
-    try {
-      parsed = JSON.parse(content);
-    } catch {
-      throw new Error(
-        "Observatory snapshot contains invalid JSON. " +
-          "The existing file was preserved.",
-      );
-    }
+      if (!isValidSnapshot(parsed)) {
+        throw new Error(
+          "Observatory snapshot has an unsupported or invalid format. " +
+            "The existing file was preserved.",
+        );
+      }
 
-    if (!isValidSnapshot(parsed)) {
-      throw new Error(
-        "Observatory snapshot has an unsupported or invalid format. " +
-          "The existing file was preserved.",
-      );
-    }
-
-    return parsed;
+      return cloneSnapshot(parsed);
+    });
   }
 
   async save(snapshot: ObservatorySnapshot): Promise<void> {
@@ -187,15 +277,20 @@ export class FileObservatoryStore implements ObservatoryStore {
       );
     }
 
-    const resolvedPath = path.resolve(this.filePath);
-    const directory = path.dirname(resolvedPath);
+    const snapshotCopy = cloneSnapshot(snapshot);
+    const contents = `${JSON.stringify(snapshotCopy, null, 2)}\n`;
 
-    await mkdir(directory, { recursive: true });
+    await mkdir(path.dirname(this.filePath), {
+      recursive: true,
+    });
 
-    await atomicWriteTextFile(
-      resolvedPath,
-      JSON.stringify(snapshot, null, 2),
-    );
+    await withScannerFileLock(this.filePath, async () => {
+      await atomicWriteTextFile(
+        this.filePath,
+        contents,
+        { createDirectory: true },
+      );
+    });
   }
 }
 
@@ -203,11 +298,11 @@ export function limitObservatoryHistory(
   history: ObservatoryScanRecord[],
   limit = HISTORY_LIMIT,
 ): ObservatoryScanRecord[] {
-  if (!Number.isInteger(limit) || limit < 1) {
+  if (!Number.isSafeInteger(limit) || limit < 1) {
     throw new Error(
       "History limit must be a positive integer.",
     );
   }
 
-  return history.slice(0, limit);
+  return history.slice(0, limit).map(cloneScanRecord);
 }

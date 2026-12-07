@@ -34,23 +34,30 @@ export async function withScannerFileLock<T>(
   work: () => Promise<T>,
   options: ScannerFileLockOptions = {},
 ): Promise<T> {
-  const timeoutMs = options.timeoutMs ?? 15_000;
-  const retryIntervalMs = options.retryIntervalMs ?? 50;
-
-  if (!targetPath.trim()) {
+  if (
+    typeof targetPath !== "string" ||
+    targetPath.trim().length === 0
+  ) {
     throw new Error("Scanner lock target path must not be empty.");
   }
 
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const retryIntervalMs = options.retryIntervalMs ?? 50;
+
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) {
-    throw new Error("Scanner lock timeout must be a non-negative integer.");
-  }
+  throw new Error(
+    "Scanner lock timeout must be a non-negative integer.",
+  );
+}
 
   if (
-    !Number.isSafeInteger(retryIntervalMs) ||
-    retryIntervalMs < 1
-  ) {
-    throw new Error("Scanner lock retry interval must be a positive integer.");
-  }
+  !Number.isSafeInteger(retryIntervalMs) ||
+  retryIntervalMs < 1
+) {
+  throw new Error(
+    "Scanner lock retry interval must be a positive integer.",
+  );
+}
 
   const lockPath = `${targetPath}.lock`;
   const ownerToken = randomUUID();
@@ -58,6 +65,7 @@ export async function withScannerFileLock<T>(
 
   let handle: Awaited<ReturnType<typeof open>> | undefined;
 
+  // Acquire the lock without overwriting an existing lock.
   while (!handle) {
     try {
       handle = await open(lockPath, "wx", 0o600);
@@ -74,6 +82,7 @@ export async function withScannerFileLock<T>(
     }
   }
 
+  // Record ownership so another process's lock is never removed.
   try {
     await handle.writeFile(
       JSON.stringify({
@@ -92,14 +101,19 @@ export async function withScannerFileLock<T>(
     throw error;
   }
 
+  let workError: unknown;
+
   try {
     return await work();
+  } catch (error: unknown) {
+    workError = error;
+    throw error;
   } finally {
-    await handle.close();
+    await handle.close().catch(() => undefined);
 
     try {
-      const content = await readFile(lockPath, "utf8");
-      const metadata: unknown = JSON.parse(content);
+      const contents = await readFile(lockPath, "utf8");
+      const metadata: unknown = JSON.parse(contents);
 
       if (
         typeof metadata === "object" &&
@@ -110,12 +124,13 @@ export async function withScannerFileLock<T>(
         await unlink(lockPath);
       }
     } catch (error: unknown) {
-      if (
+      const isNotFound =
         typeof error === "object" &&
         error !== null &&
         "code" in error &&
-        error.code !== "ENOENT"
-      ) {
+        error.code === "ENOENT";
+
+      if (!isNotFound && workError === undefined) {
         throw error;
       }
     }

@@ -15,10 +15,16 @@ import type {
 import type {
   ScanResultQuery,
 } from "./result-store.js";
-
+import {
+  parseObservatoryScanRequest,
+} from "./observatory-request-validation.js";
 import type {
   StartObservatoryScanOptions,
 } from "./observatory-types.js";
+import {
+  configureObservatoryHttpServer,
+  type ObservatoryHttpTimeoutOptions,
+} from "./http-server-hardening.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -30,7 +36,8 @@ const VALID_SEVERITIES = new Set([
   "info",
 ]);
 
-export interface ObservatoryHttpServerOptions {
+export interface ObservatoryHttpServerOptions
+  extends ObservatoryHttpTimeoutOptions {
   host?: string;
   port?: number;
 }
@@ -204,54 +211,10 @@ async function readJsonBody(
   }
 }
 
-function isObject(
-  value: unknown,
-): value is Record<string, unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value)
-  );
-}
-
 function parseStartScanOptions(
   value: unknown,
 ): StartObservatoryScanOptions {
-  if (!isObject(value)) {
-    throw new Error("Scan options must be a JSON object.");
-  }
-
-  if (
-    typeof value.checkpointPath !== "string" ||
-    value.checkpointPath.trim().length === 0
-  ) {
-    throw new Error("checkpointPath is required.");
-  }
-
-  if (
-    value.maxRecords !== undefined &&
-    (
-      typeof value.maxRecords !== "number" ||
-      !Number.isSafeInteger(value.maxRecords) ||
-      value.maxRecords < 1
-    )
-  ) {
-    throw new Error("maxRecords must be a positive integer.");
-  }
-
-  if (
-    value.pageLimit !== undefined &&
-    (
-      typeof value.pageLimit !== "number" ||
-      !Number.isInteger(value.pageLimit) ||
-      value.pageLimit < 1 ||
-      value.pageLimit > 200
-    )
-  ) {
-    throw new Error("pageLimit must be between 1 and 200.");
-  }
-
-  return value as unknown as StartObservatoryScanOptions;
+  return parseObservatoryScanRequest(value);
 }
 
 export function createObservatoryHttpServer(
@@ -372,6 +335,7 @@ export function createObservatoryHttpServer(
       }
     },
   );
+  configureObservatoryHttpServer(server, options);
 
   return {
     server,
