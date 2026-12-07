@@ -1,4 +1,6 @@
+
 import "dotenv/config";
+
 import type { AlertSink } from "./alert-dispatcher.js";
 import { ClaimableBalanceWatcher } from "./watcher.js";
 import { FileWatcherStore } from "./store.js";
@@ -10,9 +12,27 @@ import { DurableScheduledWatcherService } from "./durable-scheduled-watcher.js";
 import { FileWatchTargetStore } from "./target-store.js";
 import { createWatcherOperatorHttpServer } from "./operator-http-server.js";
 import { parseWatcherRuntimeConfig } from "./runtime-config.js";
+import { acquireProcessLock } from "./process-lock.js";
+
+let releaseProcessLock: (() => Promise<void>) | undefined;
+
+async function releaseLockSafely(): Promise<void> {
+  const release = releaseProcessLock;
+  releaseProcessLock = undefined;
+
+  if (release) {
+    await release();
+  }
+}
 
 async function main(): Promise<void> {
   const config = parseWatcherRuntimeConfig(process.env);
+
+  const processLock = await acquireProcessLock(
+    `${config.snapshotPath}.operator`,
+  );
+
+  releaseProcessLock = () => processLock.release();
 
   const watcher = new ClaimableBalanceWatcher(
     new FileWatcherStore(config.snapshotPath),
@@ -50,7 +70,10 @@ async function main(): Promise<void> {
     },
   );
 
-  const targetStore = new FileWatchTargetStore(config.targetStorePath);
+  const targetStore = new FileWatchTargetStore(
+    config.targetStorePath,
+  );
+
   await targetStore.initialize(config.targets);
 
   const persistedTargets = await targetStore.getAll();
@@ -109,6 +132,7 @@ async function main(): Promise<void> {
       `Webhook provider: ${config.webhookProvider}`,
       "Durable delivery queue: enabled",
       "Persistent target registry: enabled",
+      "Single-instance protection: enabled",
       "Status: running",
       "",
     ].join("\n"),
@@ -142,6 +166,18 @@ async function main(): Promise<void> {
       );
 
       process.exitCode = 1;
+    } finally {
+      try {
+        await releaseLockSafely();
+      } catch (error: unknown) {
+        process.stderr.write(
+          `Could not release Watcher process lock: ${
+            error instanceof Error ? error.message : String(error)
+          }\n`,
+        );
+
+        process.exitCode = 1;
+      }
     }
   }
 
@@ -154,7 +190,7 @@ async function main(): Promise<void> {
   });
 }
 
-main().catch((error: unknown) => {
+main().catch(async (error: unknown) => {
   process.stderr.write(
     `Could not start ClaimGuard Watcher: ${
       error instanceof Error
@@ -162,6 +198,18 @@ main().catch((error: unknown) => {
         : String(error)
     }\n`,
   );
+
+  try {
+    await releaseLockSafely();
+  } catch (releaseError: unknown) {
+    process.stderr.write(
+      `Could not release Watcher process lock: ${
+        releaseError instanceof Error
+          ? releaseError.message
+          : String(releaseError)
+      }\n`,
+    );
+  }
 
   process.exitCode = 1;
 });

@@ -1,21 +1,16 @@
 
 import { randomUUID } from "node:crypto";
-import { open, unlink } from "node:fs/promises";
+import { open, readFile, unlink } from "node:fs/promises";
 
-export interface FileLockOptions {
+export interface ScannerFileLockOptions {
   timeoutMs?: number;
   retryIntervalMs?: number;
 }
 
-export class FileLockTimeoutError extends Error {
-  constructor(lockPath: string, timeoutMs: number) {
-    super(
-      `Could not acquire file lock within ${timeoutMs}ms: ${lockPath}. ` +
-        "Another process may be using this file, or a previous process " +
-        "may have stopped without releasing its lock.",
-    );
-
-    this.name = "FileLockTimeoutError";
+export class ScannerFileLockTimeoutError extends Error {
+  constructor(lockPath: string) {
+    super(`Timed out waiting for scanner file lock: ${lockPath}`);
+    this.name = "ScannerFileLockTimeoutError";
   }
 }
 
@@ -28,86 +23,101 @@ function isAlreadyExistsError(error: unknown): boolean {
   );
 }
 
-function delay(milliseconds: number): Promise<void> {
+function sleep(milliseconds: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, milliseconds);
   });
 }
 
-export async function withExclusiveFileLock<T>(
+export async function withScannerFileLock<T>(
   targetPath: string,
   work: () => Promise<T>,
-  options: FileLockOptions = {},
+  options: ScannerFileLockOptions = {},
 ): Promise<T> {
-  if (targetPath.trim().length === 0) {
-    throw new Error("File lock target path must not be empty.");
-  }
-
   const timeoutMs = options.timeoutMs ?? 15_000;
   const retryIntervalMs = options.retryIntervalMs ?? 50;
 
+  if (!targetPath.trim()) {
+    throw new Error("Scanner lock target path must not be empty.");
+  }
+
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) {
-    throw new Error("File lock timeoutMs must be a non-negative integer.");
+    throw new Error("Scanner lock timeout must be a non-negative integer.");
   }
 
   if (
     !Number.isSafeInteger(retryIntervalMs) ||
-    retryIntervalMs <= 0
+    retryIntervalMs < 1
   ) {
-    throw new Error(
-      "File lock retryIntervalMs must be a positive integer.",
-    );
+    throw new Error("Scanner lock retry interval must be a positive integer.");
   }
 
   const lockPath = `${targetPath}.lock`;
-  const startedAt = Date.now();
   const ownerToken = randomUUID();
+  const startedAt = Date.now();
 
   let handle: Awaited<ReturnType<typeof open>> | undefined;
 
-  while (handle === undefined) {
+  while (!handle) {
     try {
       handle = await open(lockPath, "wx", 0o600);
-
-      await handle.writeFile(
-        JSON.stringify({
-          version: 1,
-          pid: process.pid,
-          ownerToken,
-          acquiredAt: new Date().toISOString(),
-        }),
-        "utf8",
-      );
-
-      await handle.sync();
     } catch (error: unknown) {
-      if (handle !== undefined) {
-        await handle.close().catch(() => undefined);
-        handle = undefined;
-        await unlink(lockPath).catch(() => undefined);
-      }
-
       if (!isAlreadyExistsError(error)) {
         throw error;
       }
 
       if (Date.now() - startedAt >= timeoutMs) {
-        throw new FileLockTimeoutError(lockPath, timeoutMs);
+        throw new ScannerFileLockTimeoutError(lockPath);
       }
 
-      await delay(
-        Math.min(
-          retryIntervalMs,
-          Math.max(1, timeoutMs - (Date.now() - startedAt)),
-        ),
-      );
+      await sleep(retryIntervalMs);
     }
+  }
+
+  try {
+    await handle.writeFile(
+      JSON.stringify({
+        version: 1,
+        pid: process.pid,
+        ownerToken,
+        acquiredAt: new Date().toISOString(),
+      }),
+      "utf8",
+    );
+
+    await handle.sync();
+  } catch (error: unknown) {
+    await handle.close().catch(() => undefined);
+    await unlink(lockPath).catch(() => undefined);
+    throw error;
   }
 
   try {
     return await work();
   } finally {
     await handle.close();
-    await unlink(lockPath);
+
+    try {
+      const content = await readFile(lockPath, "utf8");
+      const metadata: unknown = JSON.parse(content);
+
+      if (
+        typeof metadata === "object" &&
+        metadata !== null &&
+        "ownerToken" in metadata &&
+        metadata.ownerToken === ownerToken
+      ) {
+        await unlink(lockPath);
+      }
+    } catch (error: unknown) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code !== "ENOENT"
+      ) {
+        throw error;
+      }
+    }
   }
 }

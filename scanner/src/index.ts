@@ -10,3 +10,4 @@ export * from "./observatory-store.js";
 export * from "./observatory-service.js";
 export * from "./observatory-api.js";
 export * from "./observatory-http-server.js";
+export * from "./file-lock.js";
