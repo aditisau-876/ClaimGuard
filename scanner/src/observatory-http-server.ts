@@ -9,6 +9,15 @@ import {
 import type { AddressInfo } from "node:net";
 
 import {
+  createObservatoryRequestContext,
+} from "./observatory-request-context.js";
+
+import {
+  createObservatoryLogger,
+  type ObservatoryLogger,
+} from "./observatory-logger.js";
+
+import {
   getAllowedObservatoryMethods,
 } from "./http-method-policy.js";
 
@@ -60,6 +69,7 @@ export interface ObservatoryHttpServerOptions
   port?: number;
   rateLimit?: ObservatoryRateLimitConfigInput;
   shutdownTimeoutMs?: number;
+  logger?: ObservatoryLogger;
 }
 
 export interface ObservatoryHttpServer {
@@ -225,6 +235,8 @@ export function createObservatoryHttpServer(
     );
   }
 
+  const logger = options.logger ?? createObservatoryLogger();
+
   const rateLimitConfig =
     resolveObservatoryRateLimitConfig(options.rateLimit);
 
@@ -250,6 +262,34 @@ export function createObservatoryHttpServer(
 
   const server = createServer(
     async (request, response) => {
+      // --------------------------------------------------
+      // Request correlation and access logging
+      // --------------------------------------------------
+
+      const requestContext = createObservatoryRequestContext(
+        request.headers["x-request-id"],
+      );
+
+      const requestStartedAt = requestContext.startedAt;
+
+      response.setHeader(
+        "x-request-id",
+        requestContext.requestId,
+      );
+
+      response.once("finish", () => {
+        logger.info("Observatory HTTP request completed", {
+          requestId: requestContext.requestId,
+          method: request.method ?? "UNKNOWN",
+          path: request.url ?? "/",
+          statusCode: response.statusCode,
+          durationMs: Math.max(
+            0,
+            Date.now() - requestStartedAt,
+          ),
+        });
+      });
+
       try {
         const requestUrl = new URL(
           request.url ?? "/",
@@ -258,7 +298,10 @@ export function createObservatoryHttpServer(
 
         const pathname = requestUrl.pathname;
 
-        // Apply the HTTP method policy before processing routes.
+        // --------------------------------------------------
+        // HTTP method policy
+        // --------------------------------------------------
+
         const allowedMethods =
           getAllowedObservatoryMethods(pathname);
 
@@ -285,9 +328,6 @@ export function createObservatoryHttpServer(
         // --------------------------------------------------
         // Health: liveness
         // --------------------------------------------------
-        // This endpoint confirms that the HTTP process is
-        // alive. It deliberately does not access the API,
-        // scanner, checkpoint store, or result store.
 
         if (pathname === "/health/live") {
           sendJson(response, 200, {
@@ -300,8 +340,6 @@ export function createObservatoryHttpServer(
         // --------------------------------------------------
         // Health: readiness
         // --------------------------------------------------
-        // This endpoint checks whether Observatory's API
-        // dependencies are responding.
 
         if (pathname === "/health/ready") {
           if (isShuttingDown) {
@@ -330,7 +368,7 @@ export function createObservatoryHttpServer(
         }
 
         // --------------------------------------------------
-        // Reject application requests during shutdown.
+        // Reject application requests during shutdown
         // --------------------------------------------------
 
         if (isShuttingDown) {
@@ -405,7 +443,7 @@ export function createObservatoryHttpServer(
         }
 
         // --------------------------------------------------
-        // Reject paths outside the Observatory API.
+        // Reject paths outside the Observatory API
         // --------------------------------------------------
 
         if (!pathname.startsWith("/api/observatory/")) {
@@ -533,7 +571,7 @@ export function createObservatoryHttpServer(
           return;
         }
 
-        // Do not expose internal exception details.
+        // Never expose internal exception details.
         sendError(
           response,
           500,

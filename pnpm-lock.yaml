@@ -229,6 +229,9 @@ importers:
       '@claimguard/shared':
         specifier: workspace:*
         version: link:../packages/shared
+      dotenv:
+        specifier: ^18.0.10
+        version: 18.0.10
 
   watcher:
     dependencies:

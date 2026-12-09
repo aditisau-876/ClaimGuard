@@ -1,6 +1,8 @@
+
 import "dotenv/config";
 
 import * as path from "node:path";
+import { mkdir } from "node:fs/promises";
 
 import {
   FileObservatoryStore,
@@ -19,79 +21,87 @@ import {
 } from "./observatory-http-server.js";
 
 import {
-  parseObservatoryPort,
-} from "./observatory-config.js";
+  resolveObservatoryRuntimeConfigFromEnvironment,
+} from "./observatory-environment.js";
 
-const port = parseObservatoryPort(process.env);
+import {
+  createObservatoryShutdownController,
+  registerObservatoryShutdownSignals,
+  type ObservatorySignalSource,
+} from "./observatory-process-lifecycle.js";
 
-const dataDirectory = path.resolve(
-  process.env.CLAIMGUARD_DATA_DIR ?? "data",
-);
+import {
+  createObservatoryLogger,
+} from "./observatory-logger.js";
 
-const snapshotPath = path.join(
-  dataDirectory,
-  "observatory.json",
-);
+const logger = createObservatoryLogger();
 
-const store = new FileObservatoryStore(snapshotPath);
-const service = new ObservatoryService(store);
-const api = createObservatoryApi(service);
+async function main(): Promise<void> {
+  const runtimeConfig =
+    resolveObservatoryRuntimeConfigFromEnvironment();
 
-const httpServer = createObservatoryHttpServer(api, {
-  host: "127.0.0.1",
-  port,
-});
+  await mkdir(runtimeConfig.dataDirectory, {
+    recursive: true,
+  });
 
-const address = await httpServer.start();
-
-process.stdout.write(
-  [
-    "",
-    "ClaimGuard Risk Observatory API",
-    "--------------------------------",
-    `Address: http://127.0.0.1:${address.port}`,
-    `Snapshot: ${snapshotPath}`,
-    "Status: running",
-    "",
-  ].join("\n"),
-);
-
-let shuttingDown = false;
-
-async function shutdown(signal: string): Promise<void> {
-  if (shuttingDown) {
-    return;
-  }
-
-  shuttingDown = true;
-
-  process.stdout.write(
-    `\nReceived ${signal}. Stopping Observatory API...\n`,
+  const snapshotPath = path.join(
+    runtimeConfig.dataDirectory,
+    "observatory.json",
   );
 
-  try {
-    await httpServer.stop();
+  const store = new FileObservatoryStore(snapshotPath);
 
-    process.stdout.write(
-      "Observatory API stopped successfully.\n",
-    );
-  } catch (error: unknown) {
-    process.stderr.write(
-      `Could not stop the API cleanly: ${
-        error instanceof Error
-          ? error.message
-          : String(error)
-      }\n`,
-    );
+  const service = new ObservatoryService(store);
 
-    process.exitCode = 1;
-  }
+  const api = createObservatoryApi(service);
+
+  const httpServer = createObservatoryHttpServer(api, {
+    host: "127.0.0.1",
+    port: runtimeConfig.port,
+    shutdownTimeoutMs: runtimeConfig.shutdownTimeoutMs,
+  });
+
+  const address = await httpServer.start();
+
+  logger.info("ClaimGuard Risk Observatory started", {
+    host: address.address,
+    port: address.port,
+    snapshotPath,
+    shutdownTimeoutMs: runtimeConfig.shutdownTimeoutMs,
+  });
+
+  const shutdownController =
+    createObservatoryShutdownController({
+      stop: () => httpServer.stop(),
+
+      onMessage(message) {
+        logger.info(message);
+      },
+
+      onError(error) {
+        logger.error("Could not stop the Observatory API cleanly", {
+          error,
+        });
+      },
+
+      setExitCode(code) {
+        process.exitCode = code;
+      },
+    });
+
+  registerObservatoryShutdownSignals(
+    shutdownController,
+    process as unknown as ObservatorySignalSource,
+  );
 }
 
-process.once("SIGINT", () => {
-  void shutdown("SIGINT");
-});
+void main().catch((error: unknown) => {
+  logger.error("Could not start the Observatory API", {
+    error:
+      error instanceof Error
+        ? error
+        : String(error),
+  });
 
-process.once("SIGTERM", () => {
-  void shutdown("SIGTERM");
+  process.exitCode = 1;
 });
