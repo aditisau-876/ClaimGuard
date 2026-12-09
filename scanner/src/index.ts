@@ -11,3 +11,7 @@ export * from "./observatory-service.js";
 export * from "./observatory-api.js";
 export * from "./observatory-http-server.js";
 export * from "./file-lock.js";
+export * from "./http-security-headers.js";
+export * from "./observatory-rate-limiter.js";
+export * from "./observatory-rate-limit-config.js";
+export * from "./http-server-lifecycle.js";
