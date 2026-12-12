@@ -249,7 +249,7 @@ export class FileScanResultStore implements ScanResultStore {
     }
   }
 
-    private async readAll(): Promise<ScanResultRecord[]> {
+  private async readAll(): Promise<ScanResultRecord[]> {
     let content: string;
 
     try {

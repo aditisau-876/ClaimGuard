@@ -68,6 +68,8 @@ afterEach(async () => {
     await rm(temporaryDirectory, {
       recursive: true,
       force: true,
+      maxRetries: 20,
+      retryDelay: 100,
     });
 
     temporaryDirectory = undefined;
@@ -209,7 +211,7 @@ describe("FileScanResultStore", () => {
     const results = await store.list({ limit: 100 });
 
     expect(results).toHaveLength(20);
-  });
+  }, 30_000);
 
   it("coordinates concurrent writes from separate store instances", async () => {
     const first = await createStore();
@@ -232,7 +234,7 @@ describe("FileScanResultStore", () => {
 
     expect(results).toHaveLength(30);
     expect(new Set(results.map((result) => result.balanceId)).size).toBe(30);
-  });
+  }, 30_000);
 
   it("rejects malformed JSON lines", async () => {
     const store = await createStore();

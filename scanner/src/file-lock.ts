@@ -45,19 +45,19 @@ export async function withScannerFileLock<T>(
   const retryIntervalMs = options.retryIntervalMs ?? 50;
 
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) {
-  throw new Error(
-    "Scanner lock timeout must be a non-negative integer.",
-  );
-}
+    throw new Error(
+      "Scanner lock timeout must be a non-negative integer.",
+    );
+  }
 
   if (
-  !Number.isSafeInteger(retryIntervalMs) ||
-  retryIntervalMs < 1
-) {
-  throw new Error(
-    "Scanner lock retry interval must be a positive integer.",
-  );
-}
+    !Number.isSafeInteger(retryIntervalMs) ||
+    retryIntervalMs < 1
+  ) {
+    throw new Error(
+      "Scanner lock retry interval must be a positive integer.",
+    );
+  }
 
   const lockPath = `${targetPath}.lock`;
   const ownerToken = randomUUID();
