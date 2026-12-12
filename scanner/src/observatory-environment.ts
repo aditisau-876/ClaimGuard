@@ -1,4 +1,3 @@
-
 import {
   resolveObservatoryRuntimeConfig,
   type ObservatoryRuntimeConfig,
@@ -8,10 +7,15 @@ export function resolveObservatoryRuntimeConfigFromEnvironment(
   environment: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd(),
 ): ObservatoryRuntimeConfig {
+  // Assign to a local first so TypeScript can narrow the optional ProcessEnv value.
+  const configuredPort =
+    environment.OBSERVATORY_PORT ??
+    environment.CLAIMGUARD_OBSERVATORY_PORT;
+
   return resolveObservatoryRuntimeConfig(
     {
-      ...(environment.OBSERVATORY_PORT !== undefined
-        ? { port: environment.OBSERVATORY_PORT }
+      ...(configuredPort !== undefined
+        ? { port: configuredPort }
         : {}),
 
       ...(environment.OBSERVATORY_DATA_DIR !== undefined

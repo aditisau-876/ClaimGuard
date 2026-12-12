@@ -116,46 +116,6 @@ importers:
         specifier: ^6.0.7
         version: 6.4.6(@types/node@22.20.7)(tsx@4.23.15)
 
-  apps/web:
-    dependencies:
-      '@claimguard/builder':
-        specifier: workspace:*
-        version: link:../../packages/builder
-      '@claimguard/core':
-        specifier: workspace:*
-        version: link:../../packages/core
-      '@claimguard/horizon':
-        specifier: workspace:*
-        version: link:../../packages/horizon
-      '@claimguard/report':
-        specifier: workspace:*
-        version: link:../../packages/report
-      '@claimguard/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
-      lucide-react:
-        specifier: ^0.468.0
-        version: 0.468.0(react@19.3.1)
-      react:
-        specifier: ^19.0.0
-        version: 19.3.1
-      react-dom:
-        specifier: ^19.0.0
-        version: 19.3.1(react@19.3.1)
-      react-router-dom:
-        specifier: ^7.1.0
-        version: 7.18.7(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      zod:
-        specifier: ^4.1.12
-        version: 4.6.7
-    devDependencies:
-      '@vitejs/plugin-react':
-        specifier: ^4.3.4
-        version: 4.7.0(vite@6.4.6(@types/node@22.20.7)(tsx@4.23.15))
-      vite:
-        specifier: ^6.0.7
-        version: 6.4.6(@types/node@22.20.7)(tsx@4.23.15)
-
   cli:
     dependencies:
       '@claimguard/builder':

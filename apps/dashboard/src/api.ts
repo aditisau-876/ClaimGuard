@@ -65,6 +65,18 @@ export interface ObservatoryScanRecord {
   error?: string;
 }
 
+export interface ObservatoryScanMetricsSnapshot {
+  totalScans: number;
+  activeScans: number;
+  completedScans: number;
+  failedScans: number;
+  totalRecordsProcessed: number;
+  totalDurationMs: number;
+  averageDurationMs: number;
+  lastStartedAt: number | null;
+  lastFinishedAt: number | null;
+}
+
 export interface ObservatoryOverview {
   status: ObservatoryStatus;
   lastStartedAt: string | null;
@@ -73,6 +85,7 @@ export interface ObservatoryOverview {
   statistics: RiskStatistics;
   historyCount: number;
   updatedAt: string;
+  scanMetrics?: ObservatoryScanMetricsSnapshot;
 }
 
 export interface ObservatorySnapshot {

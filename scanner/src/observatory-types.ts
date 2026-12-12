@@ -1,5 +1,6 @@
 
 import type { RiskStatistics, ScanOptions } from "./types.js";
+import type { ObservatoryScanMetricsSnapshot } from "./observatory-scan-metrics.js";
 
 export type ObservatoryStatus =
   | "idle"
@@ -37,6 +38,7 @@ export interface ObservatoryOverview {
   statistics: RiskStatistics;
   historyCount: number;
   updatedAt: string;
+  scanMetrics?: ObservatoryScanMetricsSnapshot;
 }
 
 export interface ObservatoryStore {

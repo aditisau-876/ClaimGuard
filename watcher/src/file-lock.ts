@@ -1,16 +1,15 @@
-
 import { randomUUID } from "node:crypto";
 import { open, readFile, unlink } from "node:fs/promises";
 
-export interface ScannerFileLockOptions {
+export interface FileLockOptions {
   timeoutMs?: number;
   retryIntervalMs?: number;
 }
 
-export class ScannerFileLockTimeoutError extends Error {
+export class FileLockTimeoutError extends Error {
   constructor(lockPath: string) {
-    super(`Timed out waiting for scanner file lock: ${lockPath}`);
-    this.name = "ScannerFileLockTimeoutError";
+    super(`Timed out waiting for file lock: ${lockPath}`);
+    this.name = "FileLockTimeoutError";
   }
 }
 
@@ -24,41 +23,39 @@ function isAlreadyExistsError(error: unknown): boolean {
 }
 
 function sleep(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, milliseconds);
-  });
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-export async function withScannerFileLock<T>(
+/**
+ * Runs work while holding an exclusive cross-process lock for targetPath.
+ * The lock is created with wx so only one process can own it at a time.
+ */
+export async function withExclusiveFileLock<T>(
   targetPath: string,
   work: () => Promise<T>,
-  options: ScannerFileLockOptions = {},
+  options: FileLockOptions = {},
 ): Promise<T> {
+  if (typeof targetPath !== "string" || targetPath.trim() === "") {
+    throw new Error("File lock target path must not be empty.");
+  }
+
   const timeoutMs = options.timeoutMs ?? 15_000;
   const retryIntervalMs = options.retryIntervalMs ?? 50;
 
-  if (!targetPath.trim()) {
-    throw new Error("Scanner lock target path must not be empty.");
-  }
-
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) {
-    throw new Error("Scanner lock timeout must be a non-negative integer.");
+    throw new Error("timeoutMs must be a non-negative integer");
   }
 
-  if (
-    !Number.isSafeInteger(retryIntervalMs) ||
-    retryIntervalMs < 1
-  ) {
-    throw new Error("Scanner lock retry interval must be a positive integer.");
+  if (!Number.isSafeInteger(retryIntervalMs) || retryIntervalMs < 1) {
+    throw new Error("retryIntervalMs must be a positive integer");
   }
 
   const lockPath = `${targetPath}.lock`;
   const ownerToken = randomUUID();
   const startedAt = Date.now();
-
   let handle: Awaited<ReturnType<typeof open>> | undefined;
 
-  while (!handle) {
+  while (handle === undefined) {
     try {
       handle = await open(lockPath, "wx", 0o600);
     } catch (error: unknown) {
@@ -67,10 +64,10 @@ export async function withScannerFileLock<T>(
       }
 
       if (Date.now() - startedAt >= timeoutMs) {
-        throw new ScannerFileLockTimeoutError(lockPath);
+        throw new FileLockTimeoutError(lockPath);
       }
 
-      await sleep(retryIntervalMs);
+      await sleep(Math.min(retryIntervalMs, Math.max(1, timeoutMs - (Date.now() - startedAt))));
     }
   }
 
@@ -84,7 +81,6 @@ export async function withScannerFileLock<T>(
       }),
       "utf8",
     );
-
     await handle.sync();
   } catch (error: unknown) {
     await handle.close().catch(() => undefined);
@@ -92,15 +88,18 @@ export async function withScannerFileLock<T>(
     throw error;
   }
 
+  let workError: unknown;
   try {
     return await work();
+  } catch (error: unknown) {
+    workError = error;
+    throw error;
   } finally {
     await handle.close();
 
     try {
-      const content = await readFile(lockPath, "utf8");
-      const metadata: unknown = JSON.parse(content);
-
+      const contents = await readFile(lockPath, "utf8");
+      const metadata: unknown = JSON.parse(contents);
       if (
         typeof metadata === "object" &&
         metadata !== null &&
@@ -109,14 +108,14 @@ export async function withScannerFileLock<T>(
       ) {
         await unlink(lockPath);
       }
-    } catch (error: unknown) {
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code !== "ENOENT"
-      ) {
-        throw error;
+    } catch (cleanupError: unknown) {
+      const isMissing =
+        typeof cleanupError === "object" &&
+        cleanupError !== null &&
+        "code" in cleanupError &&
+        cleanupError.code === "ENOENT";
+      if (!isMissing && workError === undefined) {
+        throw cleanupError;
       }
     }
   }

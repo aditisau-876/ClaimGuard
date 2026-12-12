@@ -30,6 +30,11 @@ import type {
   ScanResultStore,
 } from "./result-store.js";
 
+import type {
+  ObservatoryScanMetrics,
+  ObservatoryScanTracker,
+} from "./observatory-scan-metrics.js";
+
 export type RiskEvaluator = (
   balance: HorizonClaimableBalance,
 ) => Promise<RiskFinding[]> | RiskFinding[];
@@ -38,6 +43,7 @@ export interface ScannerDependencies {
   source?: HorizonBalanceSource;
   checkpointStore?: CheckpointStore;
   resultStore?: ScanResultStore;
+  scanMetrics?: ObservatoryScanMetrics;
 }
 
 const DEFAULT_HORIZON_URL = "https://horizon.stellar.org";
@@ -140,21 +146,33 @@ export async function runClaimableBalanceScan(
     options.checkpointPath,
   );
 
-  return withScannerRunLock(
-    resolvedCheckpointPath,
-    () =>
-      runClaimableBalanceScanUnlocked(
-        options,
-        evaluate,
-        dependencies,
-      ),
-  );
+  const tracker = dependencies.scanMetrics?.beginScan();
+
+  try {
+    const result = await withScannerRunLock(
+      resolvedCheckpointPath,
+      () =>
+        runClaimableBalanceScanUnlocked(
+          options,
+          evaluate,
+          dependencies,
+          tracker,
+        ),
+    );
+
+    tracker?.finish("completed");
+    return result;
+  } catch (error: unknown) {
+    tracker?.finish("failed");
+    throw error;
+  }
 }
 
 async function runClaimableBalanceScanUnlocked(
   options: ScanOptions,
   evaluate: RiskEvaluator,
   dependencies: ScannerDependencies,
+  tracker?: ObservatoryScanTracker,
 ): Promise<ScanResult> {
   const config = validateOptions(options);
   const scanId = options.scanId ?? randomUUID();
@@ -258,6 +276,7 @@ async function runClaimableBalanceScanUnlocked(
         // This record is now successfully processed but may not
         // yet be represented in the durable checkpoint.
         hasUnsavedProgress = true;
+        tracker?.recordProgress(scannedThisRun);
       }
 
       pagesSinceCheckpoint += 1;

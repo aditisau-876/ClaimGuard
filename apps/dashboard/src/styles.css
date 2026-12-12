@@ -2170,3 +2170,17 @@ code {
     flex: 1;
   }
 }
+
+.scan-telemetry-panel {
+  margin-bottom: 22px;
+}
+
+.scan-telemetry-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+@media (max-width: 900px) {
+  .scan-telemetry-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -148,6 +148,13 @@ describe("Observatory API", () => {
 
     expect(overview.status).toBe("idle");
     expect(overview.statistics.scanned).toBe(0);
+    expect(overview.scanMetrics).toMatchObject({
+      totalScans: 0,
+      activeScans: 0,
+      completedScans: 0,
+      failedScans: 0,
+      totalRecordsProcessed: 0,
+    });
   });
 
   it("exposes the current Observatory snapshot", async () => {

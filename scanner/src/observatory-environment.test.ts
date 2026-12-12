@@ -31,6 +31,27 @@ describe("Observatory environment configuration", () => {
     expect(config.port).toBe(5000);
   });
 
+  it("supports the legacy Observatory port variable", () => {
+    const config = resolveObservatoryRuntimeConfigFromEnvironment(
+      { CLAIMGUARD_OBSERVATORY_PORT: "4402" },
+      cwd,
+    );
+
+    expect(config.port).toBe(4402);
+  });
+
+  it("prefers OBSERVATORY_PORT when both port variables are present", () => {
+    const config = resolveObservatoryRuntimeConfigFromEnvironment(
+      {
+        OBSERVATORY_PORT: "4403",
+        CLAIMGUARD_OBSERVATORY_PORT: "4404",
+      },
+      cwd,
+    );
+
+    expect(config.port).toBe(4403);
+  });
+
   it("reads the configured data directory", () => {
     const config = resolveObservatoryRuntimeConfigFromEnvironment(
       { OBSERVATORY_DATA_DIR: "./storage/observatory" },

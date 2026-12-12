@@ -109,7 +109,7 @@ http://127.0.0.1:4318
 
 ### Terminal 4 — Balance Watcher
 
-The Watcher requires its runtime environment variables to be configured before it can start.
+The Watcher requires its runtime environment variables to be configured before it can start. Copy `.env.example` to `.env`, replace the example operator token, webhook URL, and watch target, then start the service. For the Discord provider, a generic webhook signing secret is not required.
 
 ```powershell
 pnpm dev:watcher
@@ -123,13 +123,17 @@ Keep all four terminals running while using the complete local dashboard.
 
 ## Environment configuration
 
-The API and Observatory use separate port variables:
+The services use these environment variables (see `.env.example`):
 
-- `CLAIMGUARD_API_PORT` — API port, default `4330`
-- `CLAIMGUARD_OBSERVATORY_PORT` — Observatory port, default `4318`
-- `CLAIMGUARD_WATCHER_API_PORT` — Watcher port, default `4320`
+- `CLAIMGUARD_API_PORT` — ClaimGuard API port, default `4330`
+- `OBSERVATORY_PORT` — Risk Observatory port, default `4318`
+- `OBSERVATORY_DATA_DIR` — Observatory snapshot and scan data directory, default `./data`
+- `OBSERVATORY_SHUTDOWN_TIMEOUT_MS` — graceful HTTP shutdown timeout, default `10000`
+- `CLAIMGUARD_WATCHER_API_PORT` — Watcher Operator port, default `4320`
+- `CLAIMGUARD_WATCHER_INTERVAL_MS` — Watcher polling interval
+- `CLAIMGUARD_HORIZON_URL` — Horizon endpoint used by the Watcher
 
-The Watcher also requires an operator token, webhook configuration, and at least one configured watch target.
+The Watcher also requires an operator token of at least 32 characters, a provider-specific webhook configuration, and at least one real claimable-balance ID in `CLAIMGUARD_WATCHER_TARGETS`. The example target is illustrative; replace its balance ID before starting the Watcher.
 
 Do not commit `.env` files or share operator tokens, webhook URLs, or webhook secrets.
 
@@ -166,6 +170,8 @@ pnpm --filter @claimguard/cli exec node dist/index.js build claimguard-builder-c
 ```
 
 ## Validation
+
+The browser frontend is `apps/dashboard` (React 19 + Vite), served locally at port `5174`.
 
 Run the complete workspace checks:
 

@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { createEmptyStatistics } from "./checkpoint-store.js";
 import { runClaimableBalanceScan } from "./scanner.js";
 import { FileScanResultStore } from "./result-store.js";
+import { createObservatoryScanMetrics } from "./observatory-scan-metrics.js";
+import type { ObservatoryScanMetrics } from "./observatory-scan-metrics.js";
 
 import {
   createEmptyObservatorySnapshot,
@@ -51,6 +53,7 @@ function getErrorMessage(error: unknown): string {
 
 function createOverview(
   snapshot: ObservatorySnapshot,
+  scanMetrics: ObservatoryScanMetrics,
 ): ObservatoryOverview {
   return {
     status: snapshot.status,
@@ -65,18 +68,23 @@ function createOverview(
     ),
     historyCount: snapshot.history.length,
     updatedAt: snapshot.updatedAt,
+    scanMetrics: scanMetrics.snapshot(),
   };
 }
 
 export class ObservatoryService {
   private scanInProgress = false;
   private resultStore: ScanResultStore | undefined;
+  private readonly scanMetrics: ObservatoryScanMetrics;
 
   constructor(
     private readonly store: ObservatoryStore,
     private readonly scannerDependencies: ScannerDependencies = {},
   ) {
     this.resultStore = scannerDependencies.resultStore;
+    this.scanMetrics =
+      scannerDependencies.scanMetrics ??
+      createObservatoryScanMetrics();
   }
 
   async getSnapshot(): Promise<ObservatorySnapshot> {
@@ -88,7 +96,10 @@ export class ObservatoryService {
   }
 
   async getOverview(): Promise<ObservatoryOverview> {
-    return createOverview(await this.getSnapshot());
+    return createOverview(
+      await this.getSnapshot(),
+      this.scanMetrics,
+    );
   }
 
   async getHistory(): Promise<ObservatoryScanRecord[]> {
@@ -176,6 +187,7 @@ export class ObservatoryService {
         const dependencies: ScannerDependencies = {
           ...this.scannerDependencies,
           resultStore: this.resultStore,
+          scanMetrics: this.scanMetrics,
         };
 
         const result = await runClaimableBalanceScan(

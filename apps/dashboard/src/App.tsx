@@ -788,6 +788,7 @@ export default function App() {
 
   const statistics =
     overview?.statistics ?? EMPTY_STATISTICS;
+  const scanMetrics = overview?.scanMetrics;
 
   const isRunning = overview?.status === "running";
 
@@ -1052,6 +1053,42 @@ export default function App() {
                   accent="accent-purple"
                 />
               </section>
+
+              {scanMetrics && (
+                <section className="panel scan-telemetry-panel">
+                  <div className="panel-heading">
+                    <div>
+                      <div className="eyebrow">EXECUTION TELEMETRY</div>
+                      <h2>Scan performance</h2>
+                    </div>
+                    <span className="panel-icon">
+                      <Activity size={18} />
+                    </span>
+                  </div>
+                  <div className="summary-metrics scan-telemetry-grid">
+                    <div>
+                      <span>Total scan runs</span>
+                      <strong>{formatNumber(scanMetrics.totalScans)}</strong>
+                    </div>
+                    <div>
+                      <span>Active scans</span>
+                      <strong>{formatNumber(scanMetrics.activeScans)}</strong>
+                    </div>
+                    <div>
+                      <span>Completed / failed</span>
+                      <strong>{formatNumber(scanMetrics.completedScans)} / {formatNumber(scanMetrics.failedScans)}</strong>
+                    </div>
+                    <div>
+                      <span>Records processed</span>
+                      <strong>{formatNumber(scanMetrics.totalRecordsProcessed)}</strong>
+                    </div>
+                    <div>
+                      <span>Average duration</span>
+                      <strong>{(scanMetrics.averageDurationMs / 1000).toFixed(2)}s</strong>
+                    </div>
+                  </div>
+                </section>
+              )}
 
               <section className="overview-grid">
                 <RiskDistribution statistics={statistics} />
