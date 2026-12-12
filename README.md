@@ -17,7 +17,7 @@ ClaimGuard analyzes Stellar claimable-balance transactions, evaluates claimant p
 - Unsigned claimable-balance transaction builder
 - JSON and Markdown reports
 - Command-line interface
-- Risk Observatory scanner and dashboard
+- Risk Observatory scanner and dashboard with live execution telemetry, durable scan metrics, restart recovery, and scan-result history
 - Balance Watcher with persistent targets and alert delivery
 - Local API with OpenAPI documentation
 
@@ -197,7 +197,7 @@ pnpm --filter @claimguard/dashboard test
 
 ## Local data
 
-The Scanner and Watcher persist local state and scan results. Back up the data directories before removing or resetting them.
+The Scanner and Watcher persist local state and scan results. Observatory scan counters and timing telemetry are stored in the Observatory snapshot and restored after service restarts. If the Observatory restarts while a scan is marked as running, the interrupted run is recorded as failed instead of remaining indefinitely active. Back up the data directories before removing or resetting them.
 
 Do not commit local runtime snapshots, delivery queues, scan results, credentials, or private configuration.
 

@@ -692,18 +692,23 @@ export default function App() {
   }, [refreshAll]);
 
   useEffect(() => {
-    if (overview?.status !== "running") {
+    if (!scanStarting && overview?.status !== "running") {
       return;
     }
 
-    const interval = window.setInterval(() => {
+    // The scan endpoint completes only after the scan has finished. Poll
+    // while its request is pending so operators can see live progress.
+    const refreshProgress = () => {
       void refreshOverview().catch((requestError: unknown) => {
         setError(getErrorMessage(requestError));
       });
-    }, 5000);
+    };
+
+    refreshProgress();
+    const interval = window.setInterval(refreshProgress, 3000);
 
     return () => window.clearInterval(interval);
-  }, [overview?.status, refreshOverview]);
+  }, [scanStarting, overview?.status, refreshOverview]);
 
   async function handleStartScan() {
     if (!checkpointPath.trim()) {
@@ -790,7 +795,10 @@ export default function App() {
     overview?.statistics ?? EMPTY_STATISTICS;
   const scanMetrics = overview?.scanMetrics;
 
-  const isRunning = overview?.status === "running";
+  const isRunning =
+    scanStarting || overview?.status === "running";
+  const isStarting =
+    scanStarting && overview?.status !== "running";
 
   return (
     <div className="app-shell">
@@ -970,9 +978,11 @@ export default function App() {
                 <div>
                   <span className="scan-status-label">SCAN STATUS</span>
                   <strong>
-                    {overview
-                      ? statusLabel(overview.status)
-                      : "Connecting"}
+                    {isStarting
+                      ? "Starting"
+                      : overview
+                        ? statusLabel(overview.status)
+                        : "Connecting"}
                   </strong>
                 </div>
               </div>
@@ -983,12 +993,16 @@ export default function App() {
                 disabled={isRunning || scanStarting}
                 onClick={() => setShowScanSettings(true)}
               >
-                {isRunning || scanStarting ? (
+                {isRunning ? (
                   <LoaderCircle size={16} className="spin" />
                 ) : (
                   <Play size={15} />
                 )}
-                {isRunning ? "Scan running" : "Start new scan"}
+                {isStarting
+                  ? "Starting scan"
+                  : isRunning
+                    ? "Scan running"
+                    : "Start new scan"}
               </button>
             </div>
           </section>
@@ -1020,6 +1034,23 @@ export default function App() {
             <div className="dashboard-loading">
               <LoaderCircle size={26} className="spin" />
               <span>Connecting to the Risk Observatory…</span>
+            </div>
+          ) : error && !overview ? (
+            <div className="dashboard-loading dashboard-error-state" role="alert">
+              <AlertCircle size={28} />
+              <strong>Risk Observatory data is unavailable</strong>
+              <span>Check that the Observatory service is running, then retry.</span>
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => {
+                  setLoading(true);
+                  void refreshAll();
+                }}
+              >
+                <RefreshCw size={14} />
+                Retry connection
+              </button>
             </div>
           ) : (
             <>
@@ -1055,11 +1086,18 @@ export default function App() {
               </section>
 
               {scanMetrics && (
-                <section className="panel scan-telemetry-panel">
+                <section
+                  className="panel scan-telemetry-panel"
+                  aria-live="polite"
+                  aria-label="Scan execution telemetry"
+                >
                   <div className="panel-heading">
                     <div>
                       <div className="eyebrow">EXECUTION TELEMETRY</div>
                       <h2>Scan performance</h2>
+                      <p className="telemetry-description">
+                        Cumulative scanner activity, refreshed live while a scan is running.
+                      </p>
                     </div>
                     <span className="panel-icon">
                       <Activity size={18} />
@@ -1085,6 +1123,34 @@ export default function App() {
                     <div>
                       <span>Average duration</span>
                       <strong>{(scanMetrics.averageDurationMs / 1000).toFixed(2)}s</strong>
+                    </div>
+                    <div>
+                      <span>Total scan time</span>
+                      <strong>{(scanMetrics.totalDurationMs / 1000).toFixed(2)}s</strong>
+                    </div>
+                    <div>
+                      <span>Success rate</span>
+                      <strong>
+                        {scanMetrics.totalScans === 0
+                          ? "—"
+                          : `${((scanMetrics.completedScans / scanMetrics.totalScans) * 100).toFixed(1)}%`}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Last started</span>
+                      <strong>
+                        {scanMetrics.lastStartedAt === null
+                          ? "—"
+                          : formatDate(new Date(scanMetrics.lastStartedAt).toISOString())}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Last finished</span>
+                      <strong>
+                        {scanMetrics.lastFinishedAt === null
+                          ? "—"
+                          : formatDate(new Date(scanMetrics.lastFinishedAt).toISOString())}
+                      </strong>
                     </div>
                   </div>
                 </section>

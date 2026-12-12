@@ -210,6 +210,64 @@ describe("Observatory scan metrics", () => {
     );
   });
 
+  it("restores validated cumulative metrics after a process restart", () => {
+    const restored = createObservatoryScanMetrics({
+      clock: () => 5_000,
+    });
+
+    restored.restore({
+      totalScans: 3,
+      activeScans: 0,
+      completedScans: 2,
+      failedScans: 1,
+      totalRecordsProcessed: 125,
+      totalDurationMs: 9_000,
+      averageDurationMs: 3_000,
+      lastStartedAt: 1_000,
+      lastFinishedAt: 4_000,
+    });
+
+    expect(restored.snapshot()).toEqual({
+      totalScans: 3,
+      activeScans: 0,
+      completedScans: 2,
+      failedScans: 1,
+      totalRecordsProcessed: 125,
+      totalDurationMs: 9_000,
+      averageDurationMs: 3_000,
+      lastStartedAt: 1_000,
+      lastFinishedAt: 4_000,
+    });
+
+    expect(() => restored.restore({
+      totalScans: 1,
+      activeScans: 1,
+      completedScans: 0,
+      failedScans: 0,
+      totalRecordsProcessed: 0,
+      totalDurationMs: 0,
+      averageDurationMs: 0,
+      lastStartedAt: 1_000,
+      lastFinishedAt: null,
+    })).toThrow("Scan metrics can only be restored before scan activity begins.");
+  });
+
+  it("rejects inconsistent persisted metrics", () => {
+    const metrics = createObservatoryScanMetrics();
+
+    expect(() => metrics.restore({
+      totalScans: 2,
+      activeScans: 0,
+      completedScans: 1,
+      failedScans: 0,
+      totalRecordsProcessed: 0,
+      totalDurationMs: 0,
+      averageDurationMs: 0,
+      lastStartedAt: null,
+      lastFinishedAt: null,
+    })).toThrow("Cannot restore invalid Observatory scan metrics.");
+  });
+
   it("returns immutable snapshots", () => {
     const metrics = createObservatoryScanMetrics();
 

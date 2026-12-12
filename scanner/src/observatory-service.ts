@@ -76,6 +76,7 @@ export class ObservatoryService {
   private scanInProgress = false;
   private resultStore: ScanResultStore | undefined;
   private readonly scanMetrics: ObservatoryScanMetrics;
+  private scanMetricsRestored = false;
 
   constructor(
     private readonly store: ObservatoryStore,
@@ -92,14 +93,77 @@ export class ObservatoryService {
       (await this.store.load()) ??
       createEmptyObservatorySnapshot();
 
+    if (!this.scanInProgress) {
+      return cloneSnapshot(
+        await this.recoverInterruptedScan(snapshot),
+      );
+    }
+
     return cloneSnapshot(snapshot);
   }
 
-  async getOverview(): Promise<ObservatoryOverview> {
-    return createOverview(
-      await this.getSnapshot(),
-      this.scanMetrics,
+  private async recoverInterruptedScan(
+    snapshot: ObservatorySnapshot,
+  ): Promise<ObservatorySnapshot> {
+    if (
+      snapshot.status !== "running" ||
+      snapshot.latestScan?.status !== "running"
+    ) {
+      return snapshot;
+    }
+
+    this.restoreScanMetrics(snapshot);
+
+    const parsedStartedAt = Date.parse(snapshot.latestScan.startedAt);
+    const startedAtMs = Number.isFinite(parsedStartedAt)
+      ? parsedStartedAt
+      : Date.now();
+    const finishedAtMs = Math.max(Date.now(), startedAtMs);
+    const finishedAt = new Date(finishedAtMs).toISOString();
+    this.scanMetrics.recordInterruptedScan(
+      startedAtMs,
+      finishedAtMs,
     );
+
+    const failedRecord: ObservatoryScanRecord = {
+      ...snapshot.latestScan,
+      status: "failed",
+      finishedAt,
+      error:
+        "Scan was interrupted before completion because the Observatory service restarted.",
+    };
+
+    const recoveredSnapshot: ObservatorySnapshot = {
+      ...snapshot,
+      status: "failed",
+      latestScan: failedRecord,
+      history: limitObservatoryHistory([
+        failedRecord,
+        ...snapshot.history.filter((item) => item.id !== failedRecord.id),
+      ]),
+      updatedAt: finishedAt,
+      scanMetrics: this.scanMetrics.snapshot(),
+    };
+
+    await this.store.save(recoveredSnapshot);
+    return recoveredSnapshot;
+  }
+
+  async getOverview(): Promise<ObservatoryOverview> {
+    const snapshot = await this.getSnapshot();
+    this.restoreScanMetrics(snapshot);
+
+    return createOverview(snapshot, this.scanMetrics);
+  }
+
+  private restoreScanMetrics(snapshot: ObservatorySnapshot): void {
+    if (this.scanMetricsRestored) return;
+
+    if (snapshot.scanMetrics) {
+      this.scanMetrics.restore(snapshot.scanMetrics);
+    }
+
+    this.scanMetricsRestored = true;
   }
 
   async getHistory(): Promise<ObservatoryScanRecord[]> {
@@ -149,9 +213,11 @@ export class ObservatoryService {
 
       // Loading is inside the outer try/finally.
       // A failed load must never leave the service locked.
-      const initialSnapshot =
+      const loadedSnapshot =
         (await this.store.load()) ??
         createEmptyObservatorySnapshot();
+      this.restoreScanMetrics(loadedSnapshot);
+      const initialSnapshot = await this.recoverInterruptedScan(loadedSnapshot);
 
       const runningRecord: ObservatoryScanRecord = {
         id: randomUUID(),
@@ -161,10 +227,7 @@ export class ObservatoryService {
         scannedThisRun: 0,
         completed: false,
         stoppedBecauseOfLimit: false,
-        statistics: cloneStatistics(
-          initialSnapshot.latestScan?.statistics ??
-            createEmptyStatistics(),
-        ),
+        statistics: createEmptyStatistics(),
       };
 
       const runningSnapshot: ObservatorySnapshot = {
@@ -229,6 +292,7 @@ export class ObservatoryService {
             historyLimit,
           ),
           updatedAt: finishedAt,
+          scanMetrics: this.scanMetrics.snapshot(),
         };
 
         await this.store.save(completedSnapshot);
@@ -258,6 +322,7 @@ export class ObservatoryService {
             historyLimit,
           ),
           updatedAt: finishedAt,
+          scanMetrics: this.scanMetrics.snapshot(),
         };
 
         try {

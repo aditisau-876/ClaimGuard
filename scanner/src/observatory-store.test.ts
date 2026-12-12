@@ -103,6 +103,43 @@ describe("FileObservatoryStore", () => {
     await expect(store.load()).resolves.toEqual(snapshot);
   });
 
+  it("persists cumulative scan metrics with backwards-compatible snapshots", async () => {
+    const snapshot = createSnapshot();
+    snapshot.scanMetrics = {
+      totalScans: 1,
+      activeScans: 0,
+      completedScans: 1,
+      failedScans: 0,
+      totalRecordsProcessed: 10,
+      totalDurationMs: 5_000,
+      averageDurationMs: 5_000,
+      lastStartedAt: 1_000,
+      lastFinishedAt: 6_000,
+    };
+
+    await store.save(snapshot);
+    await expect(store.load()).resolves.toEqual(snapshot);
+  });
+
+  it("rejects inconsistent persisted scan metrics", async () => {
+    const snapshot = createSnapshot();
+    snapshot.scanMetrics = {
+      totalScans: 2,
+      activeScans: 0,
+      completedScans: 1,
+      failedScans: 0,
+      totalRecordsProcessed: 10,
+      totalDurationMs: 5_000,
+      averageDurationMs: 5_000,
+      lastStartedAt: 1_000,
+      lastFinishedAt: 6_000,
+    };
+
+    await expect(store.save(snapshot)).rejects.toThrow(
+      "Cannot save an invalid Observatory snapshot.",
+    );
+  });
+
   it("creates missing parent directories", async () => {
     const nestedPath = join(
       directory,

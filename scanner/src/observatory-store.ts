@@ -10,6 +10,7 @@ import type {
   ObservatorySnapshot,
   ObservatoryStore,
 } from "./observatory-types.js";
+import type { ObservatoryScanMetricsSnapshot } from "./observatory-scan-metrics.js";
 
 const HISTORY_LIMIT = 100;
 
@@ -25,6 +26,14 @@ function isNonNegativeInteger(value: unknown): value is number {
   return (
     typeof value === "number" &&
     Number.isSafeInteger(value) &&
+    value >= 0
+  );
+}
+
+function isNonNegativeFiniteNumber(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
     value >= 0
   );
 }
@@ -104,6 +113,51 @@ function isValidScanRecord(
   return true;
 }
 
+
+function isValidScanMetrics(
+  value: unknown,
+): value is ObservatoryScanMetricsSnapshot {
+  if (!isRecord(value)) return false;
+
+  const counters = [
+    "totalScans",
+    "activeScans",
+    "completedScans",
+    "failedScans",
+    "totalRecordsProcessed",
+  ];
+
+  if (
+    !counters.every((key) => isNonNegativeInteger(value[key])) ||
+    !isNonNegativeFiniteNumber(value.totalDurationMs) ||
+    value.activeScans !== 0 ||
+    (value.completedScans as number) + (value.failedScans as number) !==
+      value.totalScans ||
+    typeof value.averageDurationMs !== "number" ||
+    !Number.isFinite(value.averageDurationMs) ||
+    value.averageDurationMs < 0 ||
+    !(value.lastStartedAt === null ||
+      isNonNegativeFiniteNumber(value.lastStartedAt)) ||
+    !(value.lastFinishedAt === null ||
+      isNonNegativeFiniteNumber(value.lastFinishedAt))
+  ) {
+    return false;
+  }
+
+  const finishedScans =
+    (value.completedScans as number) + (value.failedScans as number);
+  const expectedAverage = finishedScans === 0
+    ? 0
+    : (value.totalDurationMs as number) / finishedScans;
+
+  return (
+    Math.abs((value.averageDurationMs as number) - expectedAverage) < 0.000001 &&
+    (value.totalScans === 0
+      ? value.lastStartedAt === null && value.lastFinishedAt === null
+      : value.lastStartedAt !== null && value.lastFinishedAt !== null)
+  );
+}
+
 function isValidSnapshot(
   value: unknown,
 ): value is ObservatorySnapshot {
@@ -131,7 +185,8 @@ function isValidSnapshot(
     ) ||
     !Array.isArray(value.history) ||
     value.history.length > HISTORY_LIMIT ||
-    !isValidDateString(value.updatedAt)
+    !isValidDateString(value.updatedAt) ||
+    (value.scanMetrics !== undefined && !isValidScanMetrics(value.scanMetrics))
   ) {
     return false;
   }
@@ -190,6 +245,9 @@ function cloneSnapshot(
         ? null
         : cloneScanRecord(snapshot.latestScan),
     history: snapshot.history.map(cloneScanRecord),
+    ...(snapshot.scanMetrics
+      ? { scanMetrics: { ...snapshot.scanMetrics } }
+      : {}),
   };
 }
 

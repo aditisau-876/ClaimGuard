@@ -178,6 +178,92 @@ describe("Observatory service hardening", () => {
     expect(secondResult.status).toBe("completed");
   });
 
+  it("marks a persisted running scan as interrupted after a service restart", async () => {
+    const snapshot = createEmptyObservatorySnapshot();
+    const startedAt = "2026-12-12T10:00:00.000Z";
+    snapshot.status = "running";
+    snapshot.lastStartedAt = startedAt;
+    snapshot.latestScan = {
+      id: "interrupted-scan-001",
+      status: "running",
+      startedAt,
+      finishedAt: null,
+      scannedThisRun: 0,
+      completed: false,
+      stoppedBecauseOfLimit: false,
+      statistics: {
+        scanned: 0,
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        info: 0,
+        balancesWithFindings: 0,
+      },
+    };
+
+    const store = createMemoryStore(snapshot);
+    const service = new ObservatoryService(store);
+
+    const overview = await service.getOverview();
+
+    expect(overview.status).toBe("failed");
+    expect(overview.latestScan?.status).toBe("failed");
+    expect(overview.latestScan?.error).toContain("service restarted");
+    expect(overview.scanMetrics).toMatchObject({
+      totalScans: 1,
+      activeScans: 0,
+      completedScans: 0,
+      failedScans: 1,
+    });
+
+    const secondOverview = await service.getOverview();
+    expect(secondOverview.scanMetrics?.totalScans).toBe(1);
+  });
+
+  it("persists cumulative scan metrics and restores them after service restart", async () => {
+    const store = createMemoryStore();
+    const firstService = new ObservatoryService(
+      store,
+      createDependencies(),
+    );
+
+    const firstScan = await firstService.startScan(createOptions());
+    expect(firstScan.status).toBe("completed");
+
+    const persisted = store.read();
+    expect(persisted?.scanMetrics).toMatchObject({
+      totalScans: 1,
+      activeScans: 0,
+      completedScans: 1,
+      failedScans: 0,
+      totalRecordsProcessed: 0,
+    });
+
+    const restartedService = new ObservatoryService(
+      store,
+      createDependencies(),
+    );
+
+    const restoredOverview = await restartedService.getOverview();
+    expect(restoredOverview.scanMetrics).toMatchObject({
+      totalScans: 1,
+      activeScans: 0,
+      completedScans: 1,
+      failedScans: 0,
+    });
+
+    await restartedService.startScan(createOptions());
+
+    const finalOverview = await restartedService.getOverview();
+    expect(finalOverview.scanMetrics).toMatchObject({
+      totalScans: 2,
+      activeScans: 0,
+      completedScans: 2,
+      failedScans: 0,
+    });
+  });
+
   it("persists a failed scan record when scanning fails", async () => {
     const store = createMemoryStore();
 

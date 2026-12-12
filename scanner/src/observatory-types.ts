@@ -28,6 +28,8 @@ export interface ObservatorySnapshot {
   latestScan: ObservatoryScanRecord | null;
   history: ObservatoryScanRecord[];
   updatedAt: string;
+  /** Cumulative execution telemetry; optional for backwards compatibility. */
+  scanMetrics?: ObservatoryScanMetricsSnapshot;
 }
 
 export interface ObservatoryOverview {
