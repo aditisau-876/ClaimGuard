@@ -49,6 +49,28 @@ describe("Observatory runtime configuration", () => {
     );
   });
 
+  it("accepts a POSIX absolute data directory", () => {
+    const config = resolveObservatoryRuntimeConfig(
+      { dataDirectory: "/var/lib/claimguard" },
+      cwd,
+    );
+
+    expect(config.dataDirectory).toBe(
+      path.resolve("/var/lib/claimguard"),
+    );
+  });
+
+  it("does not prepend the working directory to a Windows drive path", () => {
+    const config = resolveObservatoryRuntimeConfig(
+      { dataDirectory: "D:/ClaimGuardData" },
+      cwd,
+    );
+
+    expect(config.dataDirectory).not.toContain(
+      "D:/Projects/ClaimGuard/D:/ClaimGuardData",
+    );
+  });
+
   it("accepts a custom shutdown timeout", () => {
     const config = resolveObservatoryRuntimeConfig(
       { shutdownTimeoutMs: "15000" },

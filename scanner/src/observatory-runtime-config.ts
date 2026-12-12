@@ -86,7 +86,17 @@ export function resolveObservatoryRuntimeConfig(
     );
   }
 
-  const dataDirectory = path.resolve(cwd, configuredDirectory);
+  // `path.isAbsolute` only recognises paths for the current OS. CI runs on
+  // Linux, but users may still provide a Windows drive path (for example,
+  // `D:/ClaimGuardData`). Recognise both path syntaxes before resolving so an
+  // absolute path is never accidentally appended to the working directory.
+  const isAbsoluteDirectory =
+    path.isAbsolute(configuredDirectory) ||
+    path.win32.isAbsolute(configuredDirectory);
+
+  const dataDirectory = isAbsoluteDirectory
+    ? path.resolve(configuredDirectory)
+    : path.resolve(cwd, configuredDirectory);
 
   return Object.freeze({
     port,
