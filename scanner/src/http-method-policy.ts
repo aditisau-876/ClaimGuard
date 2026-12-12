@@ -1,13 +1,14 @@
 
 const GET_ONLY_PATHS = new Set<string>([
+  "/health/live",
+  "/health/ready",
+  "/health/metrics",
+  "/metrics",
+
   "/api/observatory/overview",
   "/api/observatory/snapshot",
   "/api/observatory/history",
   "/api/observatory/results",
-
-  // Health endpoints
-  "/health/live",
-  "/health/ready",
 ]);
 
 const POST_ONLY_PATHS = new Set<string>([

@@ -59,8 +59,15 @@ import {
   type ObservatoryRateLimitConfigInput,
 } from "./observatory-rate-limit-config.js";
 
-const MAX_BODY_BYTES = 64 * 1024;
+import {
+  createObservatoryMetrics,
+} from "./observatory-metrics.js";
 
+import {
+  formatObservatoryPrometheusMetrics,
+} from "./observatory-prometheus.js";
+
+const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
 
 export interface ObservatoryHttpServerOptions
@@ -244,6 +251,10 @@ export function createObservatoryHttpServer(
     maxEntries: rateLimitConfig.maxEntries,
   });
 
+  // Each HTTP server owns its own metrics.
+  // Do not move this outside createObservatoryHttpServer().
+  const metrics = createObservatoryMetrics();
+
   let isShuttingDown = false;
 
   const shutdownTimeoutMs =
@@ -262,6 +273,11 @@ export function createObservatoryHttpServer(
 
   const server = createServer(
     async (request, response) => {
+      // Start metrics tracking before processing the request.
+      const completeMetricsRequest = metrics.beginRequest(
+        request.method,
+      );
+
       // --------------------------------------------------
       // Request correlation and access logging
       // --------------------------------------------------
@@ -277,7 +293,12 @@ export function createObservatoryHttpServer(
         requestContext.requestId,
       );
 
+      // Record the request only after its response finishes.
+      // Consequently, the metrics endpoint does not count
+      // its own request in the snapshot it returns.
       response.once("finish", () => {
+        completeMetricsRequest(response.statusCode);
+
         logger.info("Observatory HTTP request completed", {
           requestId: requestContext.requestId,
           method: request.method ?? "UNKNOWN",
@@ -366,6 +387,37 @@ export function createObservatoryHttpServer(
 
           return;
         }
+
+        // --------------------------------------------------
+        // Health: operational metrics
+        // --------------------------------------------------
+
+        if (pathname === "/health/metrics") {
+          // The current request is active, not completed.
+          // Only requests whose finish handlers have already
+          // run are included in totalRequests.
+          sendJson(response, 200, metrics.snapshot());
+
+          return;
+        }
+        // --------------------------------------------------
+// Prometheus metrics export
+// --------------------------------------------------
+
+if (pathname === "/metrics") {
+  const body = formatObservatoryPrometheusMetrics(
+    metrics.snapshot(),
+  );
+
+  response.writeHead(200, {
+    ...OBSERVATORY_HTTP_SECURITY_HEADERS,
+    "content-type": "text/plain; version=0.0.4; charset=utf-8",
+    "content-length": Buffer.byteLength(body),
+  });
+
+  response.end(body);
+  return;
+}
 
         // --------------------------------------------------
         // Reject application requests during shutdown

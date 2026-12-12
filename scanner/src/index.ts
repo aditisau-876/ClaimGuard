@@ -19,3 +19,7 @@ export * from "./observatory-process-lifecycle.js";
 export * from "./observatory-runtime-config.js";
 export * from "./observatory-environment.js";
 export * from "./observatory-logger.js";
+export * from "./observatory-metrics.js";
+export * from "./observatory-request-context.js";
+export * from "./observatory-prometheus.js";
+export * from "./observatory-scan-metrics.js";
